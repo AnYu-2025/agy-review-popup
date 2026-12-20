@@ -1,6 +1,6 @@
 {
   "name": "agy-review-popup",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "Cross-conversation native permission approval notifier and one-click round-trip jumper for Google Antigravity (React + Sidecar + Non-blocking Hooks).",
   "type": "module",
   "private": true,

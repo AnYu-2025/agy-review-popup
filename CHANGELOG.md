@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.2 - 2026-12-20
+- Configured Sidecar as headless background service (`has_web_ui: false`) so `Review Popup` does not open or occupy Antigravity's side status bar by default while keeping the floating window overlay fully active.
+
+## 2.0.1 - 2026-12-20
+- Emitted classic deferred IIFE UI bundle without `type="module"` / `crossorigin` plus SSE polling fallback for `plugin://` custom protocol compatibility.
+
 ## 2.0.0 - 2026-12-20
 
 ### Architecture Redesign (Native-First, Zero Duplicate Popups)
