@@ -121,6 +121,56 @@ test('visiting the waiting conversation or Stop event clears alerts automaticall
   mgr.dispose();
 });
 
+test('fails quiet when no active window has reported yet, alerts on idle chat, and tracks multiple windows', async () => {
+  const settings = { ...DEFAULT_SETTINGS, crossConversationOnly: true, dwellHighRiskMs: 0 };
+  const mgr = new AlertManager({ getSettings: () => settings });
+
+  // 1. Before any overlay reports, never risk popping up in the active conversation
+  const unknownRes = await mgr.onPreToolUse({
+    conversationId: 'conv-A',
+    toolCall: { id: 'tc-u1', name: 'run_command', args: { CommandLine: 'git push', BypassSandbox: true } },
+  });
+  assert.equal(unknownRes.tracked, false);
+  assert.equal(unknownRes.reason, 'active_window_unknown');
+  assert.equal(mgr.snapshot().alerts.length, 0);
+
+  // 2. Idle / home page reports '' -> background chat DOES pop up
+  mgr.setActiveConversation('', 'overlay', 'win-1');
+  const idleRes = await mgr.onPreToolUse({
+    conversationId: 'conv-A',
+    toolCall: { id: 'tc-i1', name: 'run_command', args: { CommandLine: 'git push', BypassSandbox: true } },
+  });
+  assert.equal(idleRes.alerted, true);
+  assert.equal(mgr.snapshot().alerts.length, 1);
+
+  // 3. Multi-window: win-1 views conv-A (uppercase variant), win-2 views conv-B
+  mgr.setActiveConversation('CONV-A', 'overlay', 'win-1');
+  assert.equal(mgr.snapshot().alerts.length, 0); // auto-cleared on visit!
+  mgr.setActiveConversation('conv-B', 'overlay', 'win-2');
+
+  const skipA = await mgr.onPreToolUse({
+    conversationId: 'conv-a',
+    toolCall: { id: 'tc-m1', name: 'run_command', args: { CommandLine: 'git push', BypassSandbox: true } },
+  });
+  assert.equal(skipA.reason, 'same_conversation');
+
+  const alertC = await mgr.onPreToolUse({
+    conversationId: 'conv-C',
+    toolCall: { id: 'tc-m2', name: 'run_command', args: { CommandLine: 'git push', BypassSandbox: true } },
+  });
+  assert.equal(alertC.alerted, true);
+
+  // Closing win-1 stops suppressing conv-a (win-2 is still viewing conv-B)
+  mgr.removeActiveWindow('win-1');
+  mgr.setActiveConversation('conv-B', 'overlay', 'win-2');
+  const alertAAfterClose = await mgr.onPreToolUse({
+    conversationId: 'conv-a',
+    toolCall: { id: 'tc-m3', name: 'run_command', args: { CommandLine: 'git push', BypassSandbox: true } },
+  });
+  assert.equal(alertAAfterClose.alerted, true);
+  mgr.dispose();
+});
+
 test('CDP target filter matches versioned main.js and loopback targets only', () => {
   assert.ok(APP_DOCUMENT.includes('script[src^="/main.js?"]'));
   assert.equal(

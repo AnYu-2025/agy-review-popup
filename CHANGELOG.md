@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.1.0 - 2026-12-20
+- **Triple-Layer Same-Conversation Exclusion**: Added per-window `activeWindows` tracking on the server, fail-quiet guard when no window has heartbeated yet, and a strict client-side URL filter in `OverlayApp` so the active working conversation NEVER receives an extra top-right popup (top-right notifications only appear in other working conversations or idle/new chats).
+- **Idle Chat Heartbeat & CDP Binding Order Fix**: Fixed `reportActive` to send heartbeats on idle/home pages (`conversationId: ''`) every 15s and registered `Runtime.addBinding` before `Page.createIsolatedWorld` so initial messages never drop.
+- **Anti-Flash Tuning**: Raised default high-risk dwell delay to `1200ms` (routine `2500ms`) and blocked demo IDs from triggering broken page navigation.
+
 ## 2.0.2 - 2026-12-20
 - Configured Sidecar as headless background service (`has_web_ui: false`) so `Review Popup` does not open or occupy Antigravity's side status bar by default while keeping the floating window overlay fully active.
 

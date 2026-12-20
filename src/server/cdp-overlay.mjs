@@ -116,7 +116,8 @@ export class OverlayBridge {
     overlayBundlePath,
     overlayCssPath = '',
     onMessage = () => {},
-    getStatePayload = () => ({}),
+    onSessionClosed = () => {},
+    getStatePayload = () => null,
     log = () => {},
     profileDir = resolveAntigravityProfileDir(),
     intervalMs = 3500,
@@ -125,6 +126,7 @@ export class OverlayBridge {
     this.overlayBundlePath = overlayBundlePath;
     this.overlayCssPath = overlayCssPath;
     this.onMessage = onMessage;
+    this.onSessionClosed = onSessionClosed;
     this.getStatePayload = getStatePayload;
     this.log = log;
     this.profileDir = profileDir;
@@ -188,6 +190,7 @@ export class OverlayBridge {
       (s, msg) => this.handleEvent(s, msg),
       (s) => {
         if (this.sessions.get(s.url) === s) this.sessions.delete(s.url);
+        this.onSessionClosed(s);
       }
     );
     await session.open();
@@ -210,14 +213,15 @@ export class OverlayBridge {
     const tree = await session.command('Page.getFrameTree');
     const frameId = tree?.frameTree?.frame?.id;
     if (!frameId) throw new Error('No main frame found');
+    session.ready = false;
+    // Register binding BEFORE creating/evaluating the isolated world so initial messages never drop.
+    await session.command('Runtime.addBinding', { name: BINDING_NAME, executionContextName: WORLD_NAME });
     const world = await session.command('Page.createIsolatedWorld', {
       frameId,
       worldName: WORLD_NAME,
       grantUniveralAccess: false,
     });
     session.contextId = world.executionContextId;
-    session.ready = false;
-    await session.command('Runtime.addBinding', { name: BINDING_NAME, executionContextName: WORLD_NAME });
     const source = this.loadOverlayScript();
     const evalRes = await session.command(
       'Runtime.evaluate',

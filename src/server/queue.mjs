@@ -21,6 +21,7 @@ export class AlertManager {
     this.alerts = new Map(); // id -> { item, ttlTimer }
     this.history = this.loadHistory();
     this.activeConversation = { id: '', source: '', updatedAt: 0 };
+    this.activeWindows = new Map(); // windowKey -> { id, source, updatedAt }
     this.returnTarget = null; // { conversationId, conversationTitle, jumpedToConversationId, jumpedToTitle, jumpedAt, completed }
     this.stats = {
       totalEvents: 0,
@@ -89,26 +90,67 @@ export class AlertManager {
     }
   }
 
-  isViewingConversation(conversationId) {
-    if (!conversationId) return false;
-    const fresh = this.activeConversation.id && this.now() - this.activeConversation.updatedAt < 60_000;
-    return Boolean(fresh && this.activeConversation.id === conversationId);
+  normalizeConversationId(value) {
+    return String(value || '').trim().toLowerCase();
   }
 
-  setActiveConversation(conversationId, source = 'unknown') {
+  hasFreshActiveWindow() {
+    const now = this.now();
+    if (this.activeConversation.updatedAt > 0 && now - this.activeConversation.updatedAt < 60_000) {
+      return true;
+    }
+    for (const win of this.activeWindows.values()) {
+      if (win.updatedAt > 0 && now - win.updatedAt < 60_000) return true;
+    }
+    return false;
+  }
+
+  isViewingConversation(conversationId) {
+    const target = this.normalizeConversationId(conversationId);
+    if (!target) return false;
+    const now = this.now();
+    if (
+      this.activeConversation.updatedAt > 0 &&
+      now - this.activeConversation.updatedAt < 60_000 &&
+      this.normalizeConversationId(this.activeConversation.id) === target
+    ) {
+      return true;
+    }
+    for (const win of this.activeWindows.values()) {
+      if (win.updatedAt > 0 && now - win.updatedAt < 60_000 && this.normalizeConversationId(win.id) === target) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  removeActiveWindow(windowKey) {
+    if (!windowKey) return;
+    if (this.activeWindows.delete(windowKey)) {
+      this.emitChange();
+    }
+  }
+
+  setActiveConversation(conversationId, source = 'unknown', windowKey = 'default') {
     const id = String(conversationId || '').trim();
-    const prevId = this.activeConversation.id;
-    let changed = prevId !== id;
-    this.activeConversation = { id, source, updatedAt: this.now() };
+    const normId = this.normalizeConversationId(id);
+    const prevId = this.normalizeConversationId(this.activeConversation.id);
+    const prevWin = this.activeWindows.get(windowKey);
+    const prevWinId = prevWin ? this.normalizeConversationId(prevWin.id) : null;
+    const now = this.now();
+
+    let changed = prevId !== normId || prevWinId !== normId;
+    this.activeConversation = { id, source, updatedAt: now };
+    this.activeWindows.set(windowKey, { id, source, updatedAt: now });
 
     // If user navigated into a conversation that had pending alerts, clear them immediately
     // so they never obstruct Antigravity's native permission dialog.
-    if (id) {
-      if (this.cancelTrackedForConversation(id) > 0) changed = true;
-      if (this.clearAlertsForConversation(id, 'visited_conversation') > 0) changed = true;
+    if (normId) {
+      if (this.cancelTrackedForConversation(normId) > 0) changed = true;
+      if (this.clearAlertsForConversation(normId, 'visited_conversation') > 0) changed = true;
 
       // If user returned to the origin chat, clear the return pill automatically.
-      if (this.returnTarget && this.returnTarget.conversationId === id) {
+      if (this.returnTarget && this.normalizeConversationId(this.returnTarget.conversationId) === normId) {
         this.returnTarget = null;
         this.stats.returnedCount++;
         changed = true;
@@ -124,9 +166,10 @@ export class AlertManager {
   }
 
   cancelTrackedForConversation(conversationId) {
+    const target = this.normalizeConversationId(conversationId);
     let removed = 0;
     for (const [key, entry] of this.tracked.entries()) {
-      if (entry.item.conversationId === conversationId) {
+      if (this.normalizeConversationId(entry.item.conversationId) === target) {
         clearTimeout(entry.timer);
         this.tracked.delete(key);
         removed++;
@@ -136,9 +179,10 @@ export class AlertManager {
   }
 
   clearAlertsForConversation(conversationId, resolution = 'auto_cleared') {
+    const target = this.normalizeConversationId(conversationId);
     let removed = 0;
     for (const [id, entry] of this.alerts.entries()) {
-      if (entry.item.conversationId === conversationId) {
+      if (this.normalizeConversationId(entry.item.conversationId) === target) {
         clearTimeout(entry.ttlTimer);
         this.alerts.delete(id);
         this.stats.autoClearedCount++;
@@ -181,9 +225,16 @@ export class AlertManager {
       return { tracked: false, reason: 'normal_tools_muted' };
     }
 
-    if (settings.crossConversationOnly && !forcePopup && this.isViewingConversation(conversationId)) {
-      this.stats.sameChatSkipped++;
-      return { tracked: false, reason: 'same_conversation' };
+    if (settings.crossConversationOnly && !forcePopup) {
+      // Fail-quiet: if we haven't received a fresh window status yet, never risk popping up in the active chat.
+      if (!this.hasFreshActiveWindow()) {
+        this.stats.sameChatSkipped++;
+        return { tracked: false, reason: 'active_window_unknown' };
+      }
+      if (this.isViewingConversation(conversationId)) {
+        this.stats.sameChatSkipped++;
+        return { tracked: false, reason: 'same_conversation' };
+      }
     }
 
     const conversationTitle = rawPayload.conversationTitle
@@ -229,9 +280,11 @@ export class AlertManager {
       // Re-check right before surfacing: skip if paused or user already switched there.
       const currentSettings = this.getSettings();
       if (!currentSettings.enabled) return;
-      if (currentSettings.crossConversationOnly && !item.simulated && this.isViewingConversation(item.conversationId)) {
-        this.stats.sameChatSkipped++;
-        return;
+      if (currentSettings.crossConversationOnly && !item.simulated) {
+        if (!this.hasFreshActiveWindow() || this.isViewingConversation(item.conversationId)) {
+          this.stats.sameChatSkipped++;
+          return;
+        }
       }
       this.promoteToAlert(item);
     }, dwellMs);

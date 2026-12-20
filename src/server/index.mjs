@@ -65,10 +65,13 @@ export async function startSidecar({ env = process.env } = {}) {
     enabled: settingsStore.value.floatingOverlay,
     log,
     getStatePayload: () => (httpBundle ? httpBundle.buildPayload() : null),
-    onMessage: (msg) => {
+    onSessionClosed: (session) => {
+      queue.removeActiveWindow(session?.url || '');
+    },
+    onMessage: (msg, session) => {
       if (!msg || typeof msg !== 'object') return;
       if (msg.type === 'active_conversation') {
-        queue.setActiveConversation(msg.conversationId || '', 'overlay');
+        queue.setActiveConversation(msg.conversationId || '', 'overlay', session?.url || 'overlay');
       } else if (msg.type === 'jump') {
         queue
           .prepareJump(String(msg.conversationId || ''), {

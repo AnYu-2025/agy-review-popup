@@ -25,10 +25,16 @@ function sendToSidecar(msg: Record<string, unknown>) {
   }
 }
 
-function parseActiveConversationFromUrl(): string {
+function normalizeConvId(value: string | undefined | null): string {
+  return String(value || '').trim().toLowerCase();
+}
+
+export function parseActiveConversationFromUrl(): string {
   try {
-    const match = window.location.pathname.match(/\/c\/([a-zA-Z0-9-]+)/);
-    return match ? match[1] : '';
+    const pathMatch = window.location.pathname.match(/\/c\/([a-zA-Z0-9_-]+)/);
+    if (pathMatch && pathMatch[1]) return pathMatch[1];
+    const queryId = new URLSearchParams(window.location.search).get('conversationId');
+    return queryId ? queryId.trim() : '';
   } catch {
     return '';
   }
@@ -36,8 +42,8 @@ function parseActiveConversationFromUrl(): string {
 
 function navigateToConversation(conversationId: string) {
   const cid = String(conversationId || '').trim();
-  if (!cid || !/^[a-zA-Z0-9_-]+$/.test(cid)) return;
-  if (parseActiveConversationFromUrl() === cid) return;
+  if (!cid || !/^[a-zA-Z0-9_-]+$/.test(cid) || cid.startsWith('demo-')) return;
+  if (normalizeConvId(parseActiveConversationFromUrl()) === normalizeConvId(cid)) return;
 
   const targetPath = `/c/${encodeURIComponent(cid)}`;
 
@@ -58,7 +64,7 @@ function navigateToConversation(conversationId: string) {
   // Step 2: If SPA didn't switch within 180ms (e.g., sidebar collapsed or chat not rendered),
   // perform clean standard same-origin navigation.
   window.setTimeout(() => {
-    if (parseActiveConversationFromUrl() !== cid) {
+    if (normalizeConvId(parseActiveConversationFromUrl()) !== normalizeConvId(cid)) {
       window.location.assign(targetPath);
     }
   }, 180);
@@ -67,15 +73,46 @@ function navigateToConversation(conversationId: string) {
 const OverlayApp: React.FC<{ subscribe: (cb: (s: HubStatePayload) => void) => () => void }> = ({ subscribe }) => {
   const [state, setState] = useState<HubStatePayload | null>(null);
   const [collapsed, setCollapsed] = useState(false);
+  const [currentConvId, setCurrentConvId] = useState<string>(() => parseActiveConversationFromUrl());
 
   useEffect(() => subscribe((next) => setState(next)), [subscribe]);
+
+  useEffect(() => {
+    const syncRoute = () => {
+      const next = parseActiveConversationFromUrl();
+      setCurrentConvId((prev) => (prev === next ? prev : next));
+    };
+    window.addEventListener('popstate', syncRoute);
+    window.addEventListener('hashchange', syncRoute);
+    const timer = window.setInterval(syncRoute, 350);
+    return () => {
+      window.removeEventListener('popstate', syncRoute);
+      window.removeEventListener('hashchange', syncRoute);
+      window.clearInterval(timer);
+    };
+  }, []);
 
   if (!isValidHubState(state)) return null;
   if (!state.settings.enabled || !state.settings.floatingOverlay) return null;
 
-  const alerts = state.queue.alerts;
-  const returnTarget = state.queue.returnTarget;
-  if (alerts.length === 0 && !returnTarget) return null;
+  const normCurrent = normalizeConvId(currentConvId);
+
+  // Layer 3 hard guard: NEVER render a floating popup for the conversation currently open in THIS window.
+  // Top-right popup only appears when viewing a DIFFERENT working conversation or an idle/home conversation.
+  const visibleAlerts = state.queue.alerts.filter((item) => {
+    const alertCid = normalizeConvId(item?.conversationId);
+    if (!alertCid) return false;
+    if (normCurrent && alertCid === normCurrent && !item.simulated) return false;
+    return true;
+  });
+
+  const rawReturn = state.queue.returnTarget;
+  const visibleReturn =
+    rawReturn && (!normCurrent || normalizeConvId(rawReturn.conversationId) !== normCurrent)
+      ? rawReturn
+      : null;
+
+  if (visibleAlerts.length === 0 && !visibleReturn) return null;
 
   const lang = state.settings.language || 'zh-CN';
   const t = STRINGS[lang] || STRINGS['zh-CN'];
@@ -112,12 +149,12 @@ const OverlayApp: React.FC<{ subscribe: (cb: (s: HubStatePayload) => void) => ()
   return (
     <div className="rp-overlay-anchor" style={posStyle} data-agi18n-ignore="true">
       <div className="rp-overlay-shell">
-        {returnTarget && (
-          <div className={`rp-return-pill ${returnTarget.completed ? 'rp-return-pill-ready' : ''}`}>
+        {visibleReturn && (
+          <div className={`rp-return-pill ${visibleReturn.completed ? 'rp-return-pill-ready' : ''}`}>
             <button type="button" className="rp-return-pill-main" onClick={onReturn}>
-              {returnTarget.completed
-                ? t.returnReady(returnTarget.conversationTitle)
-                : t.returnPending(returnTarget.conversationTitle)}
+              {visibleReturn.completed
+                ? t.returnReady(visibleReturn.conversationTitle)
+                : t.returnPending(visibleReturn.conversationTitle)}
             </button>
             <button
               type="button"
@@ -130,15 +167,15 @@ const OverlayApp: React.FC<{ subscribe: (cb: (s: HubStatePayload) => void) => ()
           </div>
         )}
 
-        {alerts.length > 0 && (
+        {visibleAlerts.length > 0 && (
           collapsed ? (
             <button type="button" className="rp-overlay-pill-btn" onClick={() => setCollapsed(false)}>
-              🔔 {t.overlayBadge(alerts.length)}
+              🔔 {t.overlayBadge(visibleAlerts.length)}
             </button>
           ) : (
             <>
               <div className="rp-overlay-bar">
-                <span>🔔 {t.overlayBadge(alerts.length)}</span>
+                <span>🔔 {t.overlayBadge(visibleAlerts.length)}</span>
                 <button
                   type="button"
                   className="rp-btn rp-btn-ghost rp-btn-xs"
@@ -148,7 +185,7 @@ const OverlayApp: React.FC<{ subscribe: (cb: (s: HubStatePayload) => void) => ()
                   {t.collapse}
                 </button>
               </div>
-              {alerts.map((item) => (
+              {visibleAlerts.map((item) => (
                 <ErrorBoundary key={item.id} language={lang} silentOnError>
                   <ReviewCard
                     item={item}
@@ -206,20 +243,24 @@ function mountOverlay() {
     </ErrorBoundary>
   );
 
-  // Report active conversation ID on SPA route change + periodic 20s heartbeat.
-  let lastConv = '';
+  // Report active conversation ID (including '' for idle/home pages) immediately and every 15s,
+  // plus on SPA navigation events, so server always knows which chat(s) are currently visible.
+  let lastConv: string | null = null;
   let lastHeartbeatAt = 0;
   const reportActive = () => {
     const cid = parseActiveConversationFromUrl();
     const now = Date.now();
-    if (cid !== lastConv || (cid && now - lastHeartbeatAt >= 20_000)) {
+    if (cid !== lastConv || now - lastHeartbeatAt >= 15_000) {
       lastConv = cid;
       lastHeartbeatAt = now;
       sendToSidecar({ type: 'active_conversation', conversationId: cid });
     }
   };
-  reportActive();
-  const routeTimer = window.setInterval(reportActive, 800);
+
+  window.addEventListener('popstate', reportActive);
+  window.addEventListener('hashchange', reportActive);
+  document.addEventListener('visibilitychange', reportActive);
+  const routeTimer = window.setInterval(reportActive, 400);
 
   window.__AGY_REVIEW_POPUP__ = {
     receive(msg) {
@@ -232,6 +273,9 @@ function mountOverlay() {
     },
     dispose() {
       window.clearInterval(routeTimer);
+      window.removeEventListener('popstate', reportActive);
+      window.removeEventListener('hashchange', reportActive);
+      document.removeEventListener('visibilitychange', reportActive);
       try { root?.unmount(); } catch {}
       root = null;
       host.remove();
@@ -240,6 +284,7 @@ function mountOverlay() {
   };
 
   sendToSidecar({ type: 'ready' });
+  reportActive();
 }
 
 mountOverlay();

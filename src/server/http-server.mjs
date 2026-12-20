@@ -117,6 +117,9 @@ export function createReviewServer({
           alertCount: queue.alerts.size,
           trackedCount: queue.tracked.size,
           hasReturnTarget: Boolean(queue.returnTarget),
+          hasFreshActiveWindow: queue.hasFreshActiveWindow(),
+          activeWindowCount: queue.activeWindows.size,
+          sameChatSkipped: queue.stats.sameChatSkipped,
           overlay: getOverlayHealth(),
           sseClients: sseClients.size,
         });
