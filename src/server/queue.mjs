@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { dirname } from 'node:path';
 import { classifyToolCall, redactObject, redactText } from './risk.mjs';
 
-export class ReviewQueue {
+export class AlertManager {
   constructor({
     getSettings,
     resolveTitle = async (id) => (id ? `Chat ${String(id).slice(0, 8)}` : 'Unknown'),
@@ -17,19 +17,21 @@ export class ReviewQueue {
     this.onChange = onChange;
     this.now = now;
 
-    this.pending = new Map(); // id -> { item, resolve, timer }
-    this.sessionRules = new Map(); // `${conversationId}::${signature}` -> { conversationId, conversationTitle, signature, toolName, expiresAt }
+    this.tracked = new Map(); // trackKey -> { timer, item }
+    this.alerts = new Map(); // id -> { item, ttlTimer }
     this.history = this.loadHistory();
     this.activeConversation = { id: '', source: '', updatedAt: 0 };
+    this.returnTarget = null; // { conversationId, conversationTitle, jumpedToConversationId, jumpedToTitle, jumpedAt, completed }
     this.stats = {
-      totalReceived: 0,
-      autoPassed: 0,
-      rememberedHits: 0,
+      totalEvents: 0,
+      autoSkippedReadOnly: 0,
       sameChatSkipped: 0,
-      approved: 0,
-      denied: 0,
-      handedOff: 0,
-      timedOut: 0,
+      autoCompletedBeforeAlert: 0,
+      alertsShown: 0,
+      jumpedCount: 0,
+      returnedCount: 0,
+      dismissedCount: 0,
+      autoClearedCount: 0,
     };
   }
 
@@ -56,36 +58,10 @@ export class ReviewQueue {
     }
   }
 
-  pruneExpiredRules() {
-    const t = this.now();
-    let changed = false;
-    for (const [key, rule] of this.sessionRules.entries()) {
-      if (rule.expiresAt <= t) {
-        this.sessionRules.delete(key);
-        changed = true;
-      }
-    }
-    return changed;
-  }
-
-  setActiveConversation(conversationId, source = 'unknown') {
-    const id = String(conversationId || '').trim();
-    const changed = this.activeConversation.id !== id;
-    this.activeConversation = { id, source, updatedAt: this.now() };
-    if (changed) this.emitChange();
-  }
-
-  clearSessionRules(conversationId = '') {
-    const target = String(conversationId || '').trim();
-    let removed = 0;
-    for (const [key, rule] of this.sessionRules.entries()) {
-      if (!target || rule.conversationId === target) {
-        this.sessionRules.delete(key);
-        removed++;
-      }
-    }
-    if (removed > 0) this.emitChange();
-    return removed;
+  recordHistory(entry) {
+    const maxHistory = this.getSettings().maxHistory || 80;
+    this.history = [entry, ...this.history].slice(0, maxHistory);
+    this.saveHistory();
   }
 
   clearHistory() {
@@ -94,19 +70,12 @@ export class ReviewQueue {
     this.emitChange();
   }
 
-  recordHistory(entry) {
-    const maxHistory = this.getSettings().maxHistory || 80;
-    this.history = [entry, ...this.history].slice(0, maxHistory);
-    this.saveHistory();
-  }
-
   snapshot() {
-    this.pruneExpiredRules();
     return {
       activeConversationId: this.activeConversation.id,
       activeConversationSource: this.activeConversation.source,
-      pending: [...this.pending.values()].map((p) => p.item),
-      sessionRules: [...this.sessionRules.values()],
+      alerts: [...this.alerts.values()].map((a) => a.item),
+      returnTarget: this.returnTarget ? { ...this.returnTarget } : null,
       history: this.history.slice(0, 50),
       stats: { ...this.stats },
     };
@@ -116,63 +85,105 @@ export class ReviewQueue {
     try {
       this.onChange(this.snapshot());
     } catch {
-      // Never let listener failure break queue transitions.
+      // Never let listener failure break state transitions.
     }
   }
 
-  async submit(rawPayload = {}) {
-    this.stats.totalReceived++;
-    this.pruneExpiredRules();
+  isViewingConversation(conversationId) {
+    if (!conversationId) return false;
+    const fresh = this.activeConversation.id && this.now() - this.activeConversation.updatedAt < 60_000;
+    return Boolean(fresh && this.activeConversation.id === conversationId);
+  }
+
+  setActiveConversation(conversationId, source = 'unknown') {
+    const id = String(conversationId || '').trim();
+    const prevId = this.activeConversation.id;
+    let changed = prevId !== id;
+    this.activeConversation = { id, source, updatedAt: this.now() };
+
+    // If user navigated into a conversation that had pending alerts, clear them immediately
+    // so they never obstruct Antigravity's native permission dialog.
+    if (id) {
+      if (this.cancelTrackedForConversation(id) > 0) changed = true;
+      if (this.clearAlertsForConversation(id, 'visited_conversation') > 0) changed = true;
+
+      // If user returned to the origin chat, clear the return pill automatically.
+      if (this.returnTarget && this.returnTarget.conversationId === id) {
+        this.returnTarget = null;
+        this.stats.returnedCount++;
+        changed = true;
+      }
+    }
+
+    if (changed) this.emitChange();
+  }
+
+  makeTrackKey(conversationId, toolCallId, toolName) {
+    if (toolCallId) return `${conversationId}::${toolCallId}`;
+    return `${conversationId}::${toolName}::${crypto.randomUUID().slice(0, 8)}`;
+  }
+
+  cancelTrackedForConversation(conversationId) {
+    let removed = 0;
+    for (const [key, entry] of this.tracked.entries()) {
+      if (entry.item.conversationId === conversationId) {
+        clearTimeout(entry.timer);
+        this.tracked.delete(key);
+        removed++;
+      }
+    }
+    return removed;
+  }
+
+  clearAlertsForConversation(conversationId, resolution = 'auto_cleared') {
+    let removed = 0;
+    for (const [id, entry] of this.alerts.entries()) {
+      if (entry.item.conversationId === conversationId) {
+        clearTimeout(entry.ttlTimer);
+        this.alerts.delete(id);
+        this.stats.autoClearedCount++;
+        this.recordHistory({
+          id: entry.item.id,
+          conversationId: entry.item.conversationId,
+          conversationTitle: entry.item.conversationTitle,
+          toolName: entry.item.toolName,
+          summary: entry.item.risk.summary,
+          riskLevel: entry.item.risk.level,
+          resolution,
+          resolvedAt: this.now(),
+        });
+        removed++;
+      }
+    }
+    return removed;
+  }
+
+  async onPreToolUse(rawPayload = {}) {
+    this.stats.totalEvents++;
     const settings = this.getSettings();
+    if (!settings.enabled) return { tracked: false, reason: 'disabled' };
+
     const conversationId = String(rawPayload.conversationId || '').trim();
     const toolCall = rawPayload.toolCall && typeof rawPayload.toolCall === 'object' ? rawPayload.toolCall : {};
     const toolName = String(toolCall.name || rawPayload.toolName || 'unknown_tool');
+    const toolCallId = String(toolCall.id || '');
     const args = toolCall.args && typeof toolCall.args === 'object' ? toolCall.args : rawPayload.args || {};
     const workspacePaths = Array.isArray(rawPayload.workspacePaths) ? rawPayload.workspacePaths : [];
-
-    if (!settings.enabled) {
-      this.stats.autoPassed++;
-      return { decision: 'passthrough', reason: 'Review Popup is paused' };
-    }
+    const forcePopup = rawPayload.forcePopup === true;
 
     const risk = classifyToolCall({ toolName, args, workspacePaths });
-    if (settings.autoSkipReadOnly && risk.readOnly) {
-      this.stats.autoPassed++;
-      return { decision: 'passthrough', reason: 'Read-only tool auto-skipped' };
+    if (settings.autoSkipReadOnly && risk.readOnly && !forcePopup) {
+      this.stats.autoSkippedReadOnly++;
+      return { tracked: false, reason: 'read_only' };
     }
 
-    // Cross-conversation filter: if user is already viewing the exact same conversation,
-    // hand off to Antigravity's native in-conversation prompt to prevent duplicate popups.
-    const activeFresh = this.activeConversation.id && this.now() - this.activeConversation.updatedAt < 60_000;
-    if (
-      settings.crossConversationOnly &&
-      activeFresh &&
-      conversationId &&
-      conversationId === this.activeConversation.id &&
-      rawPayload.forcePopup !== true
-    ) {
+    if (!forcePopup && !settings.notifyNormalTools && !risk.likelyNeedsNativeApproval) {
+      return { tracked: false, reason: 'normal_tools_muted' };
+    }
+
+    if (settings.crossConversationOnly && !forcePopup && this.isViewingConversation(conversationId)) {
       this.stats.sameChatSkipped++;
-      return { decision: 'passthrough', reason: 'User is already in the source conversation' };
-    }
-
-    // Check per-conversation remembered rule (never allowed for critical/non-rememberable tools).
-    const ruleKey = `${conversationId}::${risk.signature}`;
-    if (risk.allowRemember && conversationId && this.sessionRules.has(ruleKey)) {
-      this.stats.rememberedHits++;
-      const title = await this.resolveTitle(conversationId);
-      this.recordHistory({
-        id: crypto.randomUUID(),
-        conversationId,
-        conversationTitle: title,
-        toolName,
-        summary: risk.summary,
-        riskLevel: risk.level,
-        decision: 'allow',
-        resolution: 'remembered',
-        resolvedAt: this.now(),
-      });
-      this.emitChange();
-      return { decision: 'allow', reason: `Allowed by conversation rule (${risk.signature})` };
+      return { tracked: false, reason: 'same_conversation' };
     }
 
     const conversationTitle = rawPayload.conversationTitle
@@ -180,135 +191,257 @@ export class ReviewQueue {
       : await this.resolveTitle(conversationId);
 
     const id = crypto.randomUUID();
-    const createdAt = this.now();
-    const timeoutMs = (settings.waitTimeoutSec || 110) * 1000;
-    const expiresAt = createdAt + timeoutMs;
-
+    const startedAt = this.now();
     const item = {
       id,
-      createdAt,
-      expiresAt,
-      timeoutMs,
+      startedAt,
+      alertedAt: startedAt,
       conversationId,
       conversationTitle,
       stepIdx: Number.isFinite(Number(rawPayload.stepIdx)) ? Number(rawPayload.stepIdx) : null,
-      toolCallId: String(toolCall.id || ''),
+      toolCallId,
       toolName,
       cwd: String(rawPayload.cwd || ''),
       modelName: String(rawPayload.modelName || ''),
       lastUserInput: redactText(rawPayload.lastUserInput || '', 200),
       args: redactObject(args),
       risk,
-      status: 'pending',
+      simulated: forcePopup,
     };
 
-    return new Promise((resolve) => {
-      const timer = setTimeout(() => {
-        if (!this.pending.has(id)) return;
-        this.pending.delete(id);
-        this.stats.timedOut++;
-        const fallback = this.getSettings().failSafeMode === 'passthrough' ? 'passthrough' : 'ask';
-        this.recordHistory({
-          id,
-          conversationId,
-          conversationTitle,
-          toolName,
-          summary: risk.summary,
-          riskLevel: risk.level,
-          decision: fallback,
-          resolution: 'timeout_failsafe',
-          resolvedAt: this.now(),
-        });
-        this.emitChange();
-        resolve({
-          decision: fallback,
-          reason: 'Review popup timed out; handed off safely to Antigravity native prompt.',
-        });
-      }, timeoutMs);
+    const dwellMs = forcePopup
+      ? 0
+      : risk.likelyNeedsNativeApproval
+        ? settings.dwellHighRiskMs
+        : settings.dwellNormalMs;
 
-      this.pending.set(id, { item, resolve, timer });
-      this.emitChange();
-    });
+    if (dwellMs <= 0) {
+      this.promoteToAlert(item);
+      return { tracked: true, alerted: true, id };
+    }
+
+    const trackKey = this.makeTrackKey(conversationId, toolCallId, toolName);
+    const existing = this.tracked.get(trackKey);
+    if (existing) clearTimeout(existing.timer);
+
+    const timer = setTimeout(() => {
+      this.tracked.delete(trackKey);
+      // Re-check right before surfacing: skip if paused or user already switched there.
+      const currentSettings = this.getSettings();
+      if (!currentSettings.enabled) return;
+      if (currentSettings.crossConversationOnly && !item.simulated && this.isViewingConversation(item.conversationId)) {
+        this.stats.sameChatSkipped++;
+        return;
+      }
+      this.promoteToAlert(item);
+    }, dwellMs);
+
+    this.tracked.set(trackKey, { timer, item });
+    return { tracked: true, alerted: false, id, dwellMs };
   }
 
-  decide(id, action, { reason = '' } = {}) {
-    const entry = this.pending.get(id);
-    if (!entry) return { ok: false, error: 'Review item not found or already resolved' };
-    clearTimeout(entry.timer);
-    this.pending.delete(id);
-
-    const { item, resolve } = entry;
-    const cleanReason = redactText(reason || '', 300).trim();
-    let hookResult;
-    let resolution = action;
-
-    if (action === 'allow' || action === 'allow_session') {
-      this.stats.approved++;
-      if (action === 'allow_session' && item.risk.allowRemember && item.conversationId) {
-        const ttlMs = (this.getSettings().rememberTtlMin || 30) * 60_000;
-        const ruleKey = `${item.conversationId}::${item.risk.signature}`;
-        this.sessionRules.set(ruleKey, {
-          conversationId: item.conversationId,
-          conversationTitle: item.conversationTitle,
-          signature: item.risk.signature,
-          toolName: item.toolName,
-          expiresAt: this.now() + ttlMs,
-        });
-      } else if (action === 'allow_session' && !item.risk.allowRemember) {
-        resolution = 'allow_once_high_risk';
+  promoteToAlert(item) {
+    // Keep at most 1 active alert per toolCallId (or replace older alert from the same toolCallId).
+    if (item.toolCallId) {
+      for (const [existingId, entry] of this.alerts.entries()) {
+        if (entry.item.toolCallId === item.toolCallId && entry.item.conversationId === item.conversationId) {
+          clearTimeout(entry.ttlTimer);
+          this.alerts.delete(existingId);
+        }
       }
-      hookResult = {
-        decision: 'allow',
-        reason: cleanReason || 'Approved via Review Popup',
-      };
-    } else if (action === 'deny') {
-      this.stats.denied++;
-      hookResult = {
-        decision: 'deny',
-        reason: cleanReason || 'Denied by user via Review Popup',
-      };
-    } else if (action === 'handoff') {
-      this.stats.handedOff++;
-      hookResult = {
-        decision: 'ask',
-        reason: cleanReason || 'Handed off to native Antigravity review dialog',
-      };
-    } else {
-      // Unknown action: fail safe to ask!
-      this.stats.handedOff++;
-      resolution = 'invalid_action_failsafe';
-      hookResult = {
-        decision: 'ask',
-        reason: 'Unknown action; handed off to native review dialog',
+    }
+
+    const ttlMs = (this.getSettings().alertTtlSec || 300) * 1000;
+    const activeItem = { ...item, alertedAt: this.now() };
+    const ttlTimer = setTimeout(() => {
+      if (!this.alerts.has(activeItem.id)) return;
+      this.alerts.delete(activeItem.id);
+      this.stats.autoClearedCount++;
+      this.recordHistory({
+        id: activeItem.id,
+        conversationId: activeItem.conversationId,
+        conversationTitle: activeItem.conversationTitle,
+        toolName: activeItem.toolName,
+        summary: activeItem.risk.summary,
+        riskLevel: activeItem.risk.level,
+        resolution: 'expired',
+        resolvedAt: this.now(),
+      });
+      this.emitChange();
+    }, ttlMs);
+
+    this.alerts.set(activeItem.id, { item: activeItem, ttlTimer });
+    this.stats.alertsShown++;
+    this.emitChange();
+  }
+
+  onPostToolUse(rawPayload = {}) {
+    this.stats.totalEvents++;
+    const conversationId = String(rawPayload.conversationId || '').trim();
+    const toolCall = rawPayload.toolCall && typeof rawPayload.toolCall === 'object' ? rawPayload.toolCall : {};
+    const toolName = String(toolCall.name || rawPayload.toolName || '');
+    const toolCallId = String(toolCall.id || '');
+    let changed = false;
+
+    // 1. Cancel any pending dwell timer -> fast sandboxed tool finished without needing an alert!
+    for (const [key, entry] of this.tracked.entries()) {
+      const idMatch = toolCallId && entry.item.toolCallId === toolCallId;
+      const fallbackMatch = !toolCallId && entry.item.conversationId === conversationId && entry.item.toolName === toolName;
+      if (idMatch || fallbackMatch) {
+        clearTimeout(entry.timer);
+        this.tracked.delete(key);
+        this.stats.autoCompletedBeforeAlert++;
+        changed = true;
+      }
+    }
+
+    // 2. Auto-dismiss matching visible alert.
+    for (const [id, entry] of this.alerts.entries()) {
+      const idMatch = toolCallId && entry.item.toolCallId === toolCallId;
+      const fallbackMatch = !toolCallId && entry.item.conversationId === conversationId && entry.item.toolName === toolName;
+      if (idMatch || fallbackMatch) {
+        clearTimeout(entry.ttlTimer);
+        this.alerts.delete(id);
+        this.stats.autoClearedCount++;
+        this.recordHistory({
+          id: entry.item.id,
+          conversationId: entry.item.conversationId,
+          conversationTitle: entry.item.conversationTitle,
+          toolName: entry.item.toolName,
+          summary: entry.item.risk.summary,
+          riskLevel: entry.item.risk.level,
+          resolution: rawPayload.error ? 'tool_denied_or_failed' : 'tool_finished',
+          resolvedAt: this.now(),
+        });
+        changed = true;
+      }
+    }
+
+    // 3. If user jumped into this conversation to handle the native prompt, mark return pill ready!
+    if (conversationId && this.returnTarget && this.returnTarget.jumpedToConversationId === conversationId) {
+      if (!this.returnTarget.completed) {
+        this.returnTarget = { ...this.returnTarget, completed: true };
+        changed = true;
+      }
+    }
+
+    if (changed) this.emitChange();
+    return { ok: true };
+  }
+
+  onStop(rawPayload = {}) {
+    this.stats.totalEvents++;
+    const conversationId = String(rawPayload.conversationId || '').trim();
+    if (!conversationId) return { ok: true };
+
+    let changed = false;
+    if (this.cancelTrackedForConversation(conversationId) > 0) changed = true;
+    if (this.clearAlertsForConversation(conversationId, 'turn_stopped') > 0) changed = true;
+    if (this.returnTarget && this.returnTarget.jumpedToConversationId === conversationId && !this.returnTarget.completed) {
+      this.returnTarget = { ...this.returnTarget, completed: true };
+      changed = true;
+    }
+
+    if (changed) this.emitChange();
+    return { ok: true };
+  }
+
+  async prepareJump(targetConversationId, { fromConversationId = '' } = {}) {
+    const targetId = String(targetConversationId || '').trim();
+    if (!targetId) return { ok: false, error: 'Missing target conversationId' };
+
+    const originId = String(fromConversationId || this.activeConversation.id || '').trim();
+    const settings = this.getSettings();
+
+    if (settings.autoReturnPill && originId && originId !== targetId) {
+      const [originTitle, targetTitle] = await Promise.all([
+        this.resolveTitle(originId),
+        this.resolveTitle(targetId),
+      ]);
+      this.returnTarget = {
+        conversationId: originId,
+        conversationTitle: originTitle,
+        jumpedToConversationId: targetId,
+        jumpedToTitle: targetTitle,
+        jumpedAt: this.now(),
+        completed: false,
       };
     }
 
+    this.cancelTrackedForConversation(targetId);
+    this.clearAlertsForConversation(targetId, 'jumped');
+    this.stats.jumpedCount++;
+    this.emitChange();
+    return { ok: true, targetConversationId: targetId, returnTarget: this.returnTarget };
+  }
+
+  consumeReturn() {
+    if (!this.returnTarget) return { ok: false, error: 'No return conversation stored' };
+    const targetId = this.returnTarget.conversationId;
+    this.returnTarget = null;
+    this.stats.returnedCount++;
+    this.emitChange();
+    return { ok: true, targetConversationId: targetId };
+  }
+
+  clearReturnTarget() {
+    if (!this.returnTarget) return { ok: true };
+    this.returnTarget = null;
+    this.emitChange();
+    return { ok: true };
+  }
+
+  dismiss(id) {
+    if (id === '*') {
+      for (const [alertId, entry] of this.alerts.entries()) {
+        clearTimeout(entry.ttlTimer);
+        this.alerts.delete(alertId);
+        this.stats.dismissedCount++;
+        this.recordHistory({
+          id: entry.item.id,
+          conversationId: entry.item.conversationId,
+          conversationTitle: entry.item.conversationTitle,
+          toolName: entry.item.toolName,
+          summary: entry.item.risk.summary,
+          riskLevel: entry.item.risk.level,
+          resolution: 'dismissed',
+          resolvedAt: this.now(),
+        });
+      }
+      this.emitChange();
+      return { ok: true };
+    }
+
+    const entry = this.alerts.get(id);
+    if (!entry) return { ok: false, error: 'Alert not found' };
+    clearTimeout(entry.ttlTimer);
+    this.alerts.delete(id);
+    this.stats.dismissedCount++;
     this.recordHistory({
-      id: item.id,
-      conversationId: item.conversationId,
-      conversationTitle: item.conversationTitle,
-      toolName: item.toolName,
-      summary: item.risk.summary,
-      riskLevel: item.risk.level,
-      decision: hookResult.decision,
-      resolution,
-      reason: cleanReason,
+      id: entry.item.id,
+      conversationId: entry.item.conversationId,
+      conversationTitle: entry.item.conversationTitle,
+      toolName: entry.item.toolName,
+      summary: entry.item.risk.summary,
+      riskLevel: entry.item.risk.level,
+      resolution: 'dismissed',
       resolvedAt: this.now(),
     });
     this.emitChange();
-    resolve(hookResult);
-    return { ok: true, id, decision: hookResult.decision, resolution };
+    return { ok: true, id };
   }
 
   dispose() {
-    for (const [id, entry] of this.pending.entries()) {
+    for (const entry of this.tracked.values()) {
       clearTimeout(entry.timer);
-      this.pending.delete(id);
-      entry.resolve({
-        decision: 'ask',
-        reason: 'Review Popup sidecar shutting down; falling back to native prompt.',
-      });
     }
+    this.tracked.clear();
+    for (const entry of this.alerts.values()) {
+      clearTimeout(entry.ttlTimer);
+    }
+    this.alerts.clear();
     this.emitChange();
   }
 }
+
+export { AlertManager as ReviewQueue };

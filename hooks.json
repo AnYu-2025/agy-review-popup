@@ -1,5 +1,5 @@
 {
-  "agy-review-popup-gate": {
+  "agy-review-popup-notifier": {
     "enabled": true,
     "PreToolUse": [
       {
@@ -7,11 +7,30 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node -e \"var f=require('fs'),p=require('path'),o=require('os'),u=require('url'),e=process.env,h='',hit=0;try{h=o.homedir()}catch(x){}for(var d of[e.PLUGIN_ROOT,e.AGY_PLUGIN_ROOT,e.GEMINI_HOME?p.join(e.GEMINI_HOME,'config','plugins','agy-review-popup'):'',h?p.join(h,'.gemini','config','plugins','agy-review-popup'):'',p.join('.agents','plugins','agy-review-popup'),'.']){if(d){var s=p.resolve(d,'scripts','review-hook.mjs');if(f.existsSync(s)&&f.existsSync(p.resolve(d,'plugin.json'))){hit=1;import(u.pathToFileURL(s).href).catch(function(){process.stdout.write(JSON.stringify({decision:'ask',reason:'Review Popup hook failed; falling back to native prompt.'}))});break;}}}if(hit===0)process.stdout.write('{}')\"",
-            "timeout": 120
+            "command": "node -e \"var f=require('fs'),p=require('path'),o=require('os'),u=require('url'),e=process.env,h='',hit=0;try{h=o.homedir()}catch(x){}for(var d of[e.PLUGIN_ROOT,e.AGY_PLUGIN_ROOT,e.GEMINI_HOME?p.join(e.GEMINI_HOME,'config','plugins','agy-review-popup'):'',h?p.join(h,'.gemini','config','plugins','agy-review-popup'):'',p.join('.agents','plugins','agy-review-popup'),'.']){if(d){var s=p.resolve(d,'scripts','review-hook.mjs');if(f.existsSync(s)&&f.existsSync(p.resolve(d,'plugin.json'))){hit=1;import(u.pathToFileURL(s).href).catch(function(){process.stdout.write('{}\\n')});break;}}}if(hit===0)process.stdout.write('{}\\n')\"",
+            "timeout": 5
           }
         ]
       }
-    ]
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "run_command|write_file|edit_file|mcp_.*|call_mcp_tool",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node -e \"var f=require('fs'),p=require('path'),o=require('os'),u=require('url'),e=process.env,h='',hit=0;try{h=o.homedir()}catch(x){}for(var d of[e.PLUGIN_ROOT,e.AGY_PLUGIN_ROOT,e.GEMINI_HOME?p.join(e.GEMINI_HOME,'config','plugins','agy-review-popup'):'',h?p.join(h,'.gemini','config','plugins','agy-review-popup'):'',p.join('.agents','plugins','agy-review-popup'),'.']){if(d){var s=p.resolve(d,'scripts','review-hook.mjs');if(f.existsSync(s)&&f.existsSync(p.resolve(d,'plugin.json'))){hit=1;import(u.pathToFileURL(s).href).catch(function(){process.stdout.write('{}\\n')});break;}}}if(hit===0)process.stdout.write('{}\\n')\"",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node -e \"var f=require('fs'),p=require('path'),o=require('os'),u=require('url'),e=process.env,h='',hit=0;try{h=o.homedir()}catch(x){}for(var d of[e.PLUGIN_ROOT,e.AGY_PLUGIN_ROOT,e.GEMINI_HOME?p.join(e.GEMINI_HOME,'config','plugins','agy-review-popup'):'',h?p.join(h,'.gemini','config','plugins','agy-review-popup'):'',p.join('.agents','plugins','agy-review-popup'),'.']){if(d){var s=p.resolve(d,'scripts','review-hook.mjs');if(f.existsSync(s)&&f.existsSync(p.resolve(d,'plugin.json'))){hit=1;import(u.pathToFileURL(s).href).catch(function(){process.stdout.write('{}\\n')});break;}}}if(hit===0)process.stdout.write('{}\\n')\"",
+            "timeout": 5
+          }
+        ]
   }
 }

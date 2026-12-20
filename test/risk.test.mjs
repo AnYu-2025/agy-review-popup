@@ -17,6 +17,7 @@ test('destructive shell commands are classified critical and cannot be remembere
   });
   assert.equal(res.level, 'critical');
   assert.equal(res.allowRemember, false);
+  assert.equal(res.likelyNeedsNativeApproval, true);
   assert.equal(res.readOnly, false);
   assert.ok(res.warnings.some((w) => w.includes('BypassSandbox')));
   assert.ok(res.warnings.some((w) => w.includes('force push')));
@@ -41,6 +42,7 @@ test('normal sandboxed command is medium and rememberable with command prefix si
   });
   assert.equal(res.level, 'medium');
   assert.equal(res.allowRemember, true);
+  assert.equal(res.likelyNeedsNativeApproval, false);
   assert.equal(res.signature, 'run_command:npm:test');
 });
 

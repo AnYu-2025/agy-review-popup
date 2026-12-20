@@ -229,7 +229,8 @@ export class OverlayBridge {
     }
     session.mounted = true;
     session.ready = true;
-    this.post(session, { type: 'state', payload: this.getStatePayload() });
+    const payload = this.getStatePayload();
+    if (payload) this.post(session, { type: 'state', payload });
   }
 
   handleEvent(session, { method, params }) {
@@ -241,7 +242,8 @@ export class OverlayBridge {
         const parsed = JSON.parse(params.payload);
         if (parsed?.type === 'ready') {
           session.ready = true;
-          this.post(session, { type: 'state', payload: this.getStatePayload() });
+          const payload = this.getStatePayload();
+          if (payload) this.post(session, { type: 'state', payload });
         }
         this.onMessage(parsed, session);
       } catch {
@@ -255,6 +257,10 @@ export class OverlayBridge {
       session.contextId = null;
       session.mounted = false;
       session.ready = false;
+      // Fast remount after full-page fallback navigation so return pill reappears quickly.
+      if (!this.stopped && this.enabled) {
+        setTimeout(() => this.tick(), 350).unref?.();
+      }
     }
   }
 
@@ -265,9 +271,23 @@ export class OverlayBridge {
   }
 
   broadcast(message) {
+    if (!message || (message.type === 'state' && !message.payload)) return;
     for (const session of this.sessions.values()) {
       if (session.ready) this.post(session, message);
     }
+  }
+
+  navigate(conversationId) {
+    const cid = String(conversationId || '').trim();
+    if (!cid) return false;
+    let sent = false;
+    for (const session of this.sessions.values()) {
+      if (session.ready && !session.closed) {
+        this.post(session, { type: 'navigate', conversationId: cid });
+        sent = true;
+      }
+    }
+    return sent;
   }
 
   async teardownSessions() {

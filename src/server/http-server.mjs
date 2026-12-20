@@ -64,8 +64,9 @@ export function createReviewServer({
   hookToken = crypto.randomBytes(24).toString('hex'),
   getOverlayHealth = () => ({ state: 'pane_only', windows: 0, message: '' }),
   onSettingsChanged = () => {},
+  onNavigate = () => false,
   preloadPath = '',
-  version = '1.0.0',
+  version = '2.0.0',
 }) {
   const sseClients = new Set();
 
@@ -111,21 +112,43 @@ export function createReviewServer({
         return sendJson(res, 200, {
           ok: true,
           version,
+          mode: 'native-notify-v2',
           pid: process.pid,
-          pendingCount: queue.pending.size,
+          alertCount: queue.alerts.size,
+          trackedCount: queue.tracked.size,
+          hasReturnTarget: Boolean(queue.returnTarget),
           overlay: getOverlayHealth(),
           sseClients: sseClients.size,
         });
       }
 
-      // Hook endpoint: strictly authenticated by runtime.json hookToken.
+      // Non-blocking Hook event endpoint (PreToolUse / PostToolUse / Stop).
+      if (pathname === '/api/hook/event' && req.method === 'POST') {
+        if (!checkHookAuth(req)) {
+          return sendJson(res, 401, { error: 'Unauthorized hook token' });
+        }
+        const body = await readJsonBody(req);
+        const event = String(body.event || '');
+        const payload = body.payload && typeof body.payload === 'object' ? body.payload : {};
+        let result = { ok: true };
+        if (event === 'pre_tool_use') {
+          result = await queue.onPreToolUse(payload);
+        } else if (event === 'post_tool_use') {
+          result = queue.onPostToolUse(payload);
+        } else if (event === 'stop') {
+          result = queue.onStop(payload);
+        }
+        return sendJson(res, 200, { ok: true, ...result });
+      }
+
+      // Legacy v1 compatibility: always passthrough immediately so native prompts work undisturbed.
       if (pathname === '/api/hook/review' && req.method === 'POST') {
         if (!checkHookAuth(req)) {
           return sendJson(res, 401, { error: 'Unauthorized hook token' });
         }
         const payload = await readJsonBody(req);
-        const result = await queue.submit(payload);
-        return sendJson(res, 200, result);
+        queue.onPreToolUse(payload).catch(() => {});
+        return sendJson(res, 200, { decision: 'passthrough' });
       }
 
       // All UI APIs require Sidecar UI token when set.
@@ -157,11 +180,30 @@ export function createReviewServer({
           return;
         }
 
-        if (pathname === '/api/decide' && req.method === 'POST') {
+        if (pathname === '/api/jump' && req.method === 'POST') {
           const body = await readJsonBody(req);
-          const result = queue.decide(String(body.id || ''), String(body.action || ''), {
-            reason: String(body.reason || ''),
+          const result = await queue.prepareJump(String(body.conversationId || ''), {
+            fromConversationId: String(body.fromConversationId || ''),
           });
+          if (!result.ok) return sendJson(res, 400, result);
+          const navigated = onNavigate(result.targetConversationId);
+          return sendJson(res, 200, { ...result, navigated });
+        }
+
+        if (pathname === '/api/return' && req.method === 'POST') {
+          const result = queue.consumeReturn();
+          if (!result.ok) return sendJson(res, 404, result);
+          const navigated = onNavigate(result.targetConversationId);
+          return sendJson(res, 200, { ...result, navigated });
+        }
+
+        if (pathname === '/api/return/clear' && req.method === 'POST') {
+          return sendJson(res, 200, queue.clearReturnTarget());
+        }
+
+        if (pathname === '/api/dismiss' && req.method === 'POST') {
+          const body = await readJsonBody(req);
+          const result = queue.dismiss(String(body.id || ''));
           return sendJson(res, result.ok ? 200 : 404, result);
         }
 
@@ -171,12 +213,6 @@ export function createReviewServer({
           onSettingsChanged(updated);
           broadcastSse();
           return sendJson(res, 200, { ok: true, settings: updated });
-        }
-
-        if (pathname === '/api/rules/clear' && req.method === 'POST') {
-          const body = await readJsonBody(req);
-          const removed = queue.clearSessionRules(body.conversationId || '');
-          return sendJson(res, 200, { ok: true, removed });
         }
 
         if (pathname === '/api/history/clear' && req.method === 'POST') {
@@ -192,12 +228,12 @@ export function createReviewServer({
 
         if (pathname === '/api/simulate' && req.method === 'POST') {
           const body = await readJsonBody(req);
-          const riskMode = String(body.risk || 'medium');
+          const riskMode = String(body.risk || 'high');
           const sample =
             riskMode === 'critical'
               ? {
                   conversationId: 'demo-bg-conv-9921',
-                  conversationTitle: 'Background Refactor · Demo',
+                  conversationTitle: '后端重构 · 后台对话 (演示)',
                   stepIdx: 12,
                   modelName: 'Gemini 4 Neon',
                   cwd: 'C:\\workspace\\demo-app',
@@ -214,7 +250,7 @@ export function createReviewServer({
                 }
               : {
                   conversationId: 'demo-bg-conv-4108',
-                  conversationTitle: 'API Migration · Background Chat',
+                  conversationTitle: 'API 迁移 · 后台对话 (演示)',
                   stepIdx: 7,
                   modelName: 'Gemini 4 Neon',
                   cwd: 'C:\\workspace\\demo-app',
@@ -223,15 +259,14 @@ export function createReviewServer({
                     id: `demo_${Date.now()}`,
                     name: 'run_command',
                     args: {
-                      CommandLine: 'npm run test -- --runInBand',
-                      BypassSandbox: false,
-                      toolSummary: 'Run integration test suite (Demo)',
+                      CommandLine: 'npm run deploy:staging',
+                      BypassSandbox: true,
+                      toolSummary: 'Run deployment command outside sandbox (Demo)',
                     },
                   },
                 };
-          // Fire-and-forget simulation so UI receives it immediately over SSE.
-          queue.submit(sample).catch(() => {});
-          return sendJson(res, 202, { ok: true, simulated: true });
+          const resAlert = await queue.onPreToolUse(sample);
+          return sendJson(res, 202, { ok: true, simulated: true, id: resAlert.id });
         }
 
         return sendJson(res, 404, { error: 'Unknown API endpoint' });
@@ -244,7 +279,6 @@ export function createReviewServer({
         return;
       }
 
-      // Static React UI assets from dist/ui
       if (!uiDistDir || !existsSync(uiDistDir)) {
         res.writeHead(503, { 'Content-Type': 'text/plain; charset=utf-8' });
         res.end('Review Popup UI bundle missing. Run npm run build.');

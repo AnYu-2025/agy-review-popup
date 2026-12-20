@@ -1,23 +1,19 @@
 import React from 'react';
 import { STRINGS } from '../../shared/i18n';
-import type { CornerPosition, OverlayHealth, PluginSettings, SessionRule } from '../../shared/types';
+import type { CornerPosition, OverlayHealth, PluginSettings } from '../../shared/types';
 
 interface SettingsPanelProps {
   settings: PluginSettings;
   overlay: OverlayHealth;
-  sessionRules: SessionRule[];
   onPatch: (patch: Partial<PluginSettings>) => void;
-  onClearRules: (conversationId?: string) => void;
 }
 
 export const SettingsPanel: React.FC<SettingsPanelProps> = ({
   settings,
   overlay,
-  sessionRules,
   onPatch,
-  onClearRules,
 }) => {
-  const t = STRINGS[settings.language];
+  const t = STRINGS[settings.language] || STRINGS['zh-CN'];
   const corners: CornerPosition[] = ['top-right', 'top-left', 'bottom-right', 'bottom-left'];
 
   return (
@@ -57,6 +53,30 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         </label>
 
         <label className="rp-toggle-row">
+          <div>
+            <div>{t.settingAutoReturn}</div>
+            <div className="rp-help-text">{t.settingAutoReturnDesc}</div>
+          </div>
+          <input
+            type="checkbox"
+            checked={settings.autoReturnPill}
+            onChange={(e) => onPatch({ autoReturnPill: e.target.checked })}
+          />
+        </label>
+
+        <label className="rp-toggle-row">
+          <div>
+            <div>{t.settingNotifyNormal}</div>
+            <div className="rp-help-text">{t.settingNotifyNormalDesc}</div>
+          </div>
+          <input
+            type="checkbox"
+            checked={settings.notifyNormalTools}
+            onChange={(e) => onPatch({ notifyNormalTools: e.target.checked })}
+          />
+        </label>
+
+        <label className="rp-toggle-row">
           <span>{t.settingAutoSkipRead}</span>
           <input
             type="checkbox"
@@ -71,7 +91,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
           <label className="rp-field-label">{t.settingCorner}</label>
           <select
             className="rp-select"
-            value={settings.overlayPosition.corner}
+            value={settings.overlayPosition?.corner || 'top-right'}
             onChange={(e) =>
               onPatch({
                 overlayPosition: {
@@ -90,28 +110,30 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         </div>
 
         <div className="rp-field">
-          <label className="rp-field-label">{t.settingFailSafe}</label>
-          <select
-            className="rp-select"
-            value={settings.failSafeMode}
-            onChange={(e) => onPatch({ failSafeMode: e.target.value as 'ask' | 'passthrough' })}
-          >
-            <option value="ask">{t.settingFailSafeAsk}</option>
-            <option value="passthrough">{t.settingFailSafePass}</option>
-          </select>
+          <label className="rp-field-label">
+            {t.settingDwellHigh}: <strong>{settings.dwellHighRiskMs}ms</strong>
+          </label>
+          <input
+            type="range"
+            min={0}
+            max={3000}
+            step={200}
+            value={settings.dwellHighRiskMs}
+            onChange={(e) => onPatch({ dwellHighRiskMs: Number(e.target.value) })}
+          />
         </div>
 
         <div className="rp-field">
           <label className="rp-field-label">
-            {t.settingTimeout}: <strong>{settings.waitTimeoutSec}s</strong>
+            {t.settingDwellNormal}: <strong>{settings.dwellNormalMs}ms</strong>
           </label>
           <input
             type="range"
-            min={15}
-            max={115}
-            step={5}
-            value={settings.waitTimeoutSec}
-            onChange={(e) => onPatch({ waitTimeoutSec: Number(e.target.value) })}
+            min={500}
+            max={6000}
+            step={300}
+            value={settings.dwellNormalMs}
+            onChange={(e) => onPatch({ dwellNormalMs: Number(e.target.value) })}
           />
         </div>
 
@@ -128,41 +150,9 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
         </div>
       </div>
 
-      <div className="rp-setting-group">
-        <div className="rp-section-header">
-          <span>{t.activeRulesTitle} ({sessionRules.length})</span>
-          {sessionRules.length > 0 && (
-            <button type="button" className="rp-btn rp-btn-ghost rp-btn-xs" onClick={() => onClearRules()}>
-              {t.clearAllRules}
-            </button>
-          )}
-        </div>
-        {sessionRules.length === 0 ? (
-          <div className="rp-help-text">{t.noActiveRules}</div>
-        ) : (
-          <ul className="rp-rule-list">
-            {sessionRules.map((rule) => (
-              <li key={`${rule.conversationId}-${rule.signature}`} className="rp-rule-item">
-                <div>
-                  <div className="rp-rule-sig">{rule.signature}</div>
-                  <div className="rp-help-text">{rule.conversationTitle}</div>
-                </div>
-                <button
-                  type="button"
-                  className="rp-btn rp-btn-ghost rp-btn-xs"
-                  onClick={() => onClearRules(rule.conversationId)}
-                >
-                  ×
-                </button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-
       <div className="rp-health-box">
-        <div>Overlay: <code>{overlay.state}</code> ({overlay.windows})</div>
-        {overlay.message && <div className="rp-help-text">{overlay.message}</div>}
+        <div>Overlay: <code>{overlay?.state || 'pane_only'}</code> ({overlay?.windows ?? 0})</div>
+        {overlay?.message && <div className="rp-help-text">{overlay.message}</div>}
         <div className="rp-guardrail-note">{t.guardrailNote}</div>
       </div>
     </div>

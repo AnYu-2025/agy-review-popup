@@ -1,7 +1,7 @@
 {
   "name": "agy-review-popup",
-  "version": "1.0.0",
-  "description": "Cross-conversation real-time permission review popup plugin for Google Antigravity (React + Sidecar + Fail-Safe PreToolUse Hook).",
+  "version": "2.0.0",
+  "description": "Cross-conversation native permission approval notifier and one-click round-trip jumper for Google Antigravity (React + Sidecar + Non-blocking Hooks).",
   "type": "module",
   "private": true,
   "license": "MIT",

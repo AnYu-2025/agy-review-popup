@@ -1,11 +1,11 @@
 export type RiskLevel = 'low' | 'medium' | 'high' | 'critical';
-export type DecisionAction = 'allow' | 'allow_session' | 'deny' | 'handoff';
 export type LanguageCode = 'zh-CN' | 'en';
 export type CornerPosition = 'top-right' | 'top-left' | 'bottom-right' | 'bottom-left';
 
 export interface RiskInfo {
   level: RiskLevel;
   readOnly: boolean;
+  likelyNeedsNativeApproval: boolean;
   allowRemember: boolean;
   summary: string;
   detail: string;
@@ -13,11 +13,10 @@ export interface RiskInfo {
   signature: string;
 }
 
-export interface PendingReview {
+export interface ApprovalAlert {
   id: string;
-  createdAt: number;
-  expiresAt: number;
-  timeoutMs: number;
+  startedAt: number;
+  alertedAt: number;
   conversationId: string;
   conversationTitle: string;
   stepIdx: number | null;
@@ -28,15 +27,16 @@ export interface PendingReview {
   lastUserInput: string;
   args: Record<string, unknown>;
   risk: RiskInfo;
-  status: 'pending';
+  simulated?: boolean;
 }
 
-export interface SessionRule {
+export interface ReturnTarget {
   conversationId: string;
   conversationTitle: string;
-  signature: string;
-  toolName: string;
-  expiresAt: number;
+  jumpedToConversationId: string;
+  jumpedToTitle: string;
+  jumpedAt: number;
+  completed: boolean;
 }
 
 export interface HistoryEntry {
@@ -46,30 +46,29 @@ export interface HistoryEntry {
   toolName: string;
   summary: string;
   riskLevel: RiskLevel;
-  decision: string;
   resolution: string;
-  reason?: string;
   resolvedAt: number;
 }
 
-export interface QueueStats {
-  totalReceived: number;
-  autoPassed: number;
-  rememberedHits: number;
+export interface AlertStats {
+  totalEvents: number;
+  autoSkippedReadOnly: number;
   sameChatSkipped: number;
-  approved: number;
-  denied: number;
-  handedOff: number;
-  timedOut: number;
+  autoCompletedBeforeAlert: number;
+  alertsShown: number;
+  jumpedCount: number;
+  returnedCount: number;
+  dismissedCount: number;
+  autoClearedCount: number;
 }
 
 export interface QueueSnapshot {
   activeConversationId: string;
   activeConversationSource: string;
-  pending: PendingReview[];
-  sessionRules: SessionRule[];
+  alerts: ApprovalAlert[];
+  returnTarget: ReturnTarget | null;
   history: HistoryEntry[];
-  stats: QueueStats;
+  stats: AlertStats;
 }
 
 export interface OverlayPosition {
@@ -82,13 +81,14 @@ export interface PluginSettings {
   enabled: boolean;
   language: LanguageCode;
   crossConversationOnly: boolean;
-  failSafeMode: 'ask' | 'passthrough';
-  waitTimeoutSec: number;
   floatingOverlay: boolean;
   overlayPosition: OverlayPosition;
-  soundEnabled: boolean;
+  dwellHighRiskMs: number;
+  dwellNormalMs: number;
+  notifyNormalTools: boolean;
+  alertTtlSec: number;
+  autoReturnPill: boolean;
   autoSkipReadOnly: boolean;
-  rememberTtlMin: number;
   maxHistory: number;
 }
 
@@ -104,4 +104,12 @@ export interface HubStatePayload {
   settings: PluginSettings;
   overlay: OverlayHealth;
   serverTime: number;
+}
+
+export function isValidHubState(value: unknown): value is HubStatePayload {
+  if (!value || typeof value !== 'object') return false;
+  const v = value as Record<string, unknown>;
+  const q = v.queue as Record<string, unknown> | undefined;
+  const s = v.settings as Record<string, unknown> | undefined;
+  return Boolean(q && Array.isArray(q.alerts) && s && typeof s.enabled === 'boolean');
 }

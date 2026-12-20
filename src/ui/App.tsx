@@ -1,12 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { STRINGS } from '../shared/i18n';
-import type { DecisionAction, HubStatePayload, PluginSettings } from '../shared/types';
+import { isValidHubState, type HubStatePayload, type PluginSettings } from '../shared/types';
 import {
   clearHistory,
-  clearSessionRules,
+  clearReturnPill,
+  dismissAlert,
   fetchState,
-  sendDecision,
-  simulateReview,
+  jumpToConversation,
+  returnToOriginConversation,
+  simulateAlert,
   subscribeState,
   updateSettings,
 } from './api';
@@ -19,44 +21,75 @@ type TabKey = 'pending' | 'history' | 'settings';
 export interface AppProps {
   initialState?: HubStatePayload | null;
   disableNetwork?: boolean;
-  onDecisionOverride?: (id: string, action: DecisionAction, reason?: string) => void;
+  onJumpOverride?: (conversationId: string) => void;
+  onDismissOverride?: (id: string) => void;
+  onReturnOverride?: () => void;
 }
 
 export const App: React.FC<AppProps> = ({
   initialState = null,
   disableNetwork = false,
-  onDecisionOverride,
+  onJumpOverride,
+  onDismissOverride,
+  onReturnOverride,
 }) => {
-  const [state, setState] = useState<HubStatePayload | null>(initialState);
-  const [connected, setConnected] = useState<boolean>(Boolean(initialState));
+  const [state, setState] = useState<HubStatePayload | null>(
+    isValidHubState(initialState) ? initialState : null
+  );
+  const [connected, setConnected] = useState<boolean>(isValidHubState(initialState));
   const [tab, setTab] = useState<TabKey>('pending');
+  const [jumpNotice, setJumpNotice] = useState<string>('');
 
   useEffect(() => {
     if (disableNetwork) return;
     fetchState()
       .then((data) => {
-        setState(data);
-        setConnected(true);
+        if (isValidHubState(data)) {
+          setState(data);
+          setConnected(true);
+        }
       })
       .catch(() => setConnected(false));
     return subscribeState(
-      (data) => setState(data),
+      (data) => {
+        if (isValidHubState(data)) setState(data);
+      },
       (isUp) => setConnected(isUp)
     );
   }, [disableNetwork]);
 
-  const lang = state?.settings.language || 'zh-CN';
-  const t = STRINGS[lang];
-  const pending = state?.queue.pending || [];
-  const history = state?.queue.history || [];
-  const rules = state?.queue.sessionRules || [];
+  const lang = state?.settings?.language || 'zh-CN';
+  const t = STRINGS[lang] || STRINGS['zh-CN'];
+  const alerts = state?.queue?.alerts || [];
+  const history = state?.queue?.history || [];
+  const returnTarget = state?.queue?.returnTarget || null;
 
-  const handleDecide = async (id: string, action: DecisionAction, reason = '') => {
-    if (onDecisionOverride) {
-      onDecisionOverride(id, action, reason);
+  const handleJump = async (conversationId: string) => {
+    setJumpNotice('');
+    if (onJumpOverride) {
+      onJumpOverride(conversationId);
       return;
     }
-    await sendDecision(id, action, reason);
+    const res = await jumpToConversation(conversationId);
+    if (!res.navigated) {
+      setJumpNotice(t.paneOnlyJumpHint);
+    }
+  };
+
+  const handleDismiss = async (id: string) => {
+    if (onDismissOverride) {
+      onDismissOverride(id);
+      return;
+    }
+    await dismissAlert(id);
+  };
+
+  const handleReturn = async () => {
+    if (onReturnOverride) {
+      onReturnOverride();
+      return;
+    }
+    await returnToOriginConversation();
   };
 
   const handlePatch = async (patch: Partial<PluginSettings>) => {
@@ -102,6 +135,31 @@ export const App: React.FC<AppProps> = ({
         <div className="rp-paused-banner">{t.pausedBanner}</div>
       )}
 
+      {returnTarget && (
+        <div className={`rp-return-banner ${returnTarget.completed ? 'rp-return-banner-ready' : ''}`}>
+          <button
+            type="button"
+            className="rp-return-banner-btn"
+            onClick={handleReturn}
+          >
+            {returnTarget.completed
+              ? t.returnReady(returnTarget.conversationTitle)
+              : t.returnPending(returnTarget.conversationTitle)}
+          </button>
+          {!disableNetwork && (
+            <button
+              type="button"
+              className="rp-btn rp-btn-ghost rp-btn-xs"
+              onClick={() => clearReturnPill()}
+            >
+              ×
+            </button>
+          )}
+        </div>
+      )}
+
+      {jumpNotice && <div className="rp-paused-banner">{jumpNotice}</div>}
+
       <nav className="rp-tabs" role="tablist">
         <button
           type="button"
@@ -111,7 +169,7 @@ export const App: React.FC<AppProps> = ({
           onClick={() => setTab('pending')}
         >
           {t.tabPending}
-          {pending.length > 0 && <span className="rp-count-badge">{pending.length}</span>}
+          {alerts.length > 0 && <span className="rp-count-badge">{alerts.length}</span>}
         </button>
         <button
           type="button"
@@ -134,10 +192,23 @@ export const App: React.FC<AppProps> = ({
       </nav>
 
       <main className="rp-main">
-        <ErrorBoundary language={lang}>
+        <ErrorBoundary language={lang} resetKey={state?.serverTime || 0}>
           {tab === 'pending' && (
             <div className="rp-list">
-              {pending.length === 0 ? (
+              {alerts.length > 1 && (
+                <div className="rp-section-header">
+                  <span>{alerts.length}</span>
+                  <button
+                    type="button"
+                    className="rp-btn rp-btn-ghost rp-btn-xs"
+                    onClick={() => handleDismiss('*')}
+                  >
+                    {t.dismissAll}
+                  </button>
+                </div>
+              )}
+
+              {alerts.length === 0 ? (
                 <div className="rp-empty">
                   <div className="rp-empty-title">{t.emptyPendingTitle}</div>
                   <p className="rp-empty-desc">{t.emptyPendingDesc}</p>
@@ -146,14 +217,14 @@ export const App: React.FC<AppProps> = ({
                       <button
                         type="button"
                         className="rp-btn rp-btn-secondary"
-                        onClick={() => simulateReview('medium')}
+                        onClick={() => simulateAlert('high')}
                       >
                         {t.simulateNormal}
                       </button>
                       <button
                         type="button"
                         className="rp-btn rp-btn-danger"
-                        onClick={() => simulateReview('critical')}
+                        onClick={() => simulateAlert('critical')}
                       >
                         {t.simulateCritical}
                       </button>
@@ -161,9 +232,14 @@ export const App: React.FC<AppProps> = ({
                   )}
                 </div>
               ) : (
-                pending.map((item) => (
+                alerts.map((item) => (
                   <ErrorBoundary key={item.id} language={lang}>
-                    <ReviewCard item={item} language={lang} onDecide={handleDecide} />
+                    <ReviewCard
+                      item={item}
+                      language={lang}
+                      onJump={handleJump}
+                      onDismiss={handleDismiss}
+                    />
                   </ErrorBoundary>
                 ))
               )}
@@ -187,12 +263,13 @@ export const App: React.FC<AppProps> = ({
                   <div key={`${h.id}-${h.resolvedAt}`} className="rp-history-item">
                     <div className="rp-card-header">
                       <span className="rp-chat-badge">{h.conversationTitle}</span>
-                      <span className={`rp-decision-tag rp-dec-${h.decision}`}>{h.decision.toUpperCase()}</span>
+                      <span className="rp-decision-tag rp-dec-ask">
+                        {t.resolutionLabel[h.resolution] || h.resolution}
+                      </span>
                     </div>
                     <div className="rp-history-summary">
                       <strong>{h.toolName}</strong> · {h.summary}
                     </div>
-                    {h.reason && <div className="rp-help-text">{h.reason}</div>}
                   </div>
                 ))
               )}
@@ -203,9 +280,7 @@ export const App: React.FC<AppProps> = ({
             <SettingsPanel
               settings={state.settings}
               overlay={state.overlay}
-              sessionRules={rules}
               onPatch={handlePatch}
-              onClearRules={(cid) => clearSessionRules(cid)}
             />
           )}
         </ErrorBoundary>

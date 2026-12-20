@@ -1,10 +1,15 @@
 # Changelog
 
-## 1.0.0 (2026-12-20)
+## 2.0.0 - 2026-12-20
 
-- Initial release of `agy-review-popup` (Cross-Conversation Permission Review Popup for Antigravity).
-- Official `PreToolUse` fail-safe hook (`scripts/review-hook.mjs`) + managed Node.js ESM Sidecar (`sidecars/review-hub/`).
-- React 19 + TypeScript Sidecar UI and optional isolated Shadow DOM floating overlay (`dist/ui/`, `dist/overlay/`).
-- 4-tier risk classification, secret redaction, critical-op remember lock, and per-conversation session rules.
-- Zero-conflict isolation for `antigravity-langpack`, `hagemi-pet-agy`, `agy-fast`, `agy-github`, and `usage-monitor`.
-- Full automated test suite (TypeScript, Node.js unit + E2E hook tests, Vitest + Testing Library React & ErrorBoundary tests).
+### Architecture Redesign (Native-First, Zero Duplicate Popups)
+- Replaced blocking `PreToolUse` approval UI with non-blocking `PreToolUse` + `PostToolUse` + `Stop` lifecycle telemetry hooks that always emit `{}` in `<50ms`.
+- Added smart dwell debouncing (`AlertManager`) so fast sandboxed tools auto-cancel on `PostToolUse` without false alerts, while background conversations waiting on Antigravity's native prompt surface a compact floating toast.
+- Added one-click jump to the waiting conversation (native sidebar SPA link click with clean fallback navigation) and a one-click **"Return to previous conversation"** pill that turns green automatically once the background tool finishes.
+
+### Stability & Crash Fixes
+- Fixed transient render crash caused by unsafe optional chaining (`state?.queue.pending`) when receiving empty/partial state payloads during startup or reconnect; added `isValidHubState` runtime validator and silent `ErrorBoundary` isolation in the floating overlay.
+- Added fast overlay remount on `Page.frameNavigated` and prevented empty `{}` state broadcasts in `src/server/index.mjs`.
+
+## 1.0.0 - 2026-12-20
+- Initial release with Sidecar React UI, CDP Shadow DOM overlay, and unit/UI/E2E test suite.

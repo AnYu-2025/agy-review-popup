@@ -1,24 +1,14 @@
 #!/usr/bin/env node
-// Fail-safe PreToolUse Hook for agy-review-popup.
-// Strict guarantee: NEVER hangs, NEVER silently bypasses security on crash,
-// and gracefully falls back to Antigravity's native dialog whenever sidecar is offline.
+// Non-blocking lifecycle notifier hook for agy-review-popup v2.
+// Strict guarantee: NEVER blocks, NEVER opens a duplicate permission dialog,
+// NEVER overrides Antigravity native security prompts or other hooks.
+// Always emits `{}` on stdout so Antigravity handles permissions natively.
 import { existsSync, readFileSync } from 'node:fs';
 import { resolvePluginPaths } from '../src/server/paths.mjs';
 import { isQuickReadOnlyTool } from '../src/server/risk.mjs';
 
-function emit(obj) {
-  process.stdout.write(`${JSON.stringify(obj)}\n`);
-}
-
-function failSafeOutput(reason = 'Review Popup unavailable; handed off to native prompt.') {
-  // Emit valid protojson PreToolUseHookResult: empty object lets Antigravity's native policy decide
-  // without adding friction when sidecar isn't running, OR explicit 'ask' when configured.
-  const mode = process.env.AGY_REVIEW_HOOK_FAILSAFE === 'ask' ? 'ask' : 'passthrough';
-  if (mode === 'ask') {
-    emit({ decision: 'ask', reason });
-  } else {
-    emit({});
-  }
+function emitPass() {
+  process.stdout.write('{}\n');
 }
 
 async function readStdin() {
@@ -30,10 +20,18 @@ async function readStdin() {
   });
 }
 
+function normalizeEvent(rawName) {
+  const s = String(rawName || '').trim().toLowerCase();
+  if (s === 'pretooluse' || s === 'pre_tool_use') return 'pre_tool_use';
+  if (s === 'posttooluse' || s === 'post_tool_use') return 'post_tool_use';
+  if (s === 'stop') return 'stop';
+  return '';
+}
+
 async function main() {
   const raw = (await readStdin()).trim();
   if (!raw) {
-    emit({});
+    emitPass();
     return;
   }
 
@@ -41,23 +39,30 @@ async function main() {
   try {
     payload = JSON.parse(raw);
   } catch {
-    failSafeOutput('Malformed hook stdin');
+    emitPass();
     return;
   }
 
-  const toolCall = payload?.toolCall && typeof payload.toolCall === 'object' ? payload.toolCall : {};
-  const toolName = String(toolCall.name || '');
-  const args = toolCall.args && typeof toolCall.args === 'object' ? toolCall.args : {};
-
-  // Fast-path (<10ms) for strictly read-only tools so agent reads never pay IPC overhead.
-  if (isQuickReadOnlyTool(toolName, args)) {
-    emit({});
+  const event = normalizeEvent(payload?.hookEventName);
+  if (!event) {
+    emitPass();
     return;
+  }
+
+  // Fast-path (<5ms) skip for purely read-only tool calls.
+  if (event === 'pre_tool_use' || event === 'post_tool_use') {
+    const toolCall = payload?.toolCall && typeof payload.toolCall === 'object' ? payload.toolCall : {};
+    const toolName = String(toolCall.name || '');
+    const args = toolCall.args && typeof toolCall.args === 'object' ? toolCall.args : {};
+    if (isQuickReadOnlyTool(toolName, args)) {
+      emitPass();
+      return;
+    }
   }
 
   const { runtimeFile } = resolvePluginPaths(process.env);
   if (!existsSync(runtimeFile)) {
-    failSafeOutput('Sidecar runtime.json not found');
+    emitPass();
     return;
   }
 
@@ -65,50 +70,36 @@ async function main() {
   try {
     runtime = JSON.parse(readFileSync(runtimeFile, 'utf8'));
   } catch {
-    failSafeOutput('Invalid runtime.json');
+    emitPass();
     return;
   }
 
   const port = Number(runtime?.port);
   const token = String(runtime?.token || '');
   if (!Number.isInteger(port) || port < 1 || port > 65535 || !token) {
-    failSafeOutput('Incomplete sidecar runtime metadata');
+    emitPass();
     return;
   }
 
-  const timeoutMs = Math.max(5000, Math.min(115_000, Number(process.env.AGY_REVIEW_HOOK_TIMEOUT_MS) || 114_000));
+  const timeoutMs = Math.max(300, Math.min(2500, Number(process.env.AGY_REVIEW_HOOK_TIMEOUT_MS) || 1200));
 
   try {
-    const res = await fetch(`http://127.0.0.1:${port}/api/hook/review`, {
+    await fetch(`http://127.0.0.1:${port}/api/hook/event`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         'x-review-popup-token': token,
       },
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ event, payload }),
       signal: AbortSignal.timeout(timeoutMs),
     });
-
-    if (!res.ok) {
-      failSafeOutput(`Sidecar returned HTTP ${res.status}`);
-      return;
-    }
-
-    const decisionObj = await res.json();
-    const decision = String(decisionObj?.decision || 'passthrough');
-    const reason = typeof decisionObj?.reason === 'string' ? decisionObj.reason : undefined;
-
-    if (decision === 'allow' || decision === 'deny' || decision === 'ask' || decision === 'force_ask') {
-      emit(reason ? { decision, reason } : { decision });
-    } else {
-      // 'passthrough' -> let Antigravity's native policy handle normally
-      emit({});
-    }
   } catch {
-    failSafeOutput('Sidecar unreachable or request timed out');
+    // Non-fatal: sidecar offline or restarting never disrupts Antigravity.
   }
+
+  emitPass();
 }
 
 main().catch(() => {
-  failSafeOutput('Unexpected hook error');
+  emitPass();
 });

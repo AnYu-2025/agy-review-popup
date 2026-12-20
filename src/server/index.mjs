@@ -6,7 +6,7 @@ import { OverlayBridge } from './cdp-overlay.mjs';
 import { ConversationResolver } from './conversations.mjs';
 import { createReviewServer } from './http-server.mjs';
 import { resolvePluginPaths } from './paths.mjs';
-import { ReviewQueue } from './queue.mjs';
+import { AlertManager } from './queue.mjs';
 import { SettingsStore } from './settings.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -15,9 +15,9 @@ const PLUGIN_ROOT = resolve(__dirname, '..', '..');
 function readPluginVersion() {
   try {
     const manifest = JSON.parse(readFileSync(join(PLUGIN_ROOT, 'plugin.json'), 'utf8'));
-    return String(manifest.version || '1.0.0');
+    return String(manifest.version || '2.0.0');
   } catch {
-    return '1.0.0';
+    return '2.0.0';
   }
 }
 
@@ -44,13 +44,14 @@ export async function startSidecar({ env = process.env } = {}) {
   let httpBundle = null;
   let overlay = null;
 
-  const queue = new ReviewQueue({
+  const queue = new AlertManager({
     getSettings: () => settingsStore.value,
     resolveTitle: (id) => resolver.resolveTitle(id),
     historyFile: paths.historyFile,
     onChange: () => {
-      httpBundle?.broadcastSse();
-      if (overlay && httpBundle) {
+      if (!httpBundle) return;
+      httpBundle.broadcastSse();
+      if (overlay) {
         overlay.broadcast({ type: 'state', payload: httpBundle.buildPayload() });
       }
     },
@@ -63,20 +64,34 @@ export async function startSidecar({ env = process.env } = {}) {
     overlayCssPath,
     enabled: settingsStore.value.floatingOverlay,
     log,
-    getStatePayload: () => (httpBundle ? httpBundle.buildPayload() : {}),
+    getStatePayload: () => (httpBundle ? httpBundle.buildPayload() : null),
     onMessage: (msg) => {
       if (!msg || typeof msg !== 'object') return;
       if (msg.type === 'active_conversation') {
         queue.setActiveConversation(msg.conversationId || '', 'overlay');
-      } else if (msg.type === 'decide') {
-        queue.decide(String(msg.id || ''), String(msg.action || ''), { reason: String(msg.reason || '') });
+      } else if (msg.type === 'jump') {
+        queue
+          .prepareJump(String(msg.conversationId || ''), {
+            fromConversationId: String(msg.fromConversationId || ''),
+          })
+          .then((res) => {
+            if (res.ok) overlay.navigate(res.targetConversationId);
+          })
+          .catch(() => {});
+      } else if (msg.type === 'return') {
+        const res = queue.consumeReturn();
+        if (res.ok) overlay.navigate(res.targetConversationId);
+      } else if (msg.type === 'clear_return') {
+        queue.clearReturnTarget();
+      } else if (msg.type === 'dismiss') {
+        queue.dismiss(String(msg.id || ''));
       } else if (msg.type === 'settings') {
         const updated = settingsStore.patch(msg.patch || {});
         overlay.setEnabled(updated.floatingOverlay);
-        httpBundle?.broadcastSse();
-        overlay.broadcast({ type: 'state', payload: httpBundle.buildPayload() });
-      } else if (msg.type === 'clear_rules') {
-        queue.clearSessionRules(msg.conversationId || '');
+        if (httpBundle) {
+          httpBundle.broadcastSse();
+          overlay.broadcast({ type: 'state', payload: httpBundle.buildPayload() });
+        }
       }
     },
   });
@@ -94,6 +109,7 @@ export async function startSidecar({ env = process.env } = {}) {
       overlay.setEnabled(updated.floatingOverlay);
       overlay.broadcast({ type: 'state', payload: httpBundle.buildPayload() });
     },
+    onNavigate: (conversationId) => overlay.navigate(conversationId),
   });
 
   await new Promise((resolvePromise, reject) => {
@@ -104,7 +120,6 @@ export async function startSidecar({ env = process.env } = {}) {
   const address = httpBundle.server.address();
   const actualPort = typeof address === 'object' && address ? address.port : listenPort;
 
-  // Publish runtime discovery info atomically so review-hook.mjs finds this live sidecar.
   const runtimeTmp = `${paths.runtimeFile}.${process.pid}.tmp`;
   writeFileSync(
     runtimeTmp,
@@ -114,7 +129,7 @@ export async function startSidecar({ env = process.env } = {}) {
   renameSync(runtimeTmp, paths.runtimeFile);
 
   overlay.start();
-  log(`listening on http://127.0.0.1:${actualPort} (v${version})`);
+  log(`listening on http://127.0.0.1:${actualPort} (v${version} native-notify mode)`);
 
   let stopping = false;
   async function shutdown(reason = 'signal') {
@@ -141,7 +156,6 @@ export async function startSidecar({ env = process.env } = {}) {
     log(`unhandledRejection (contained): ${err?.message || err}`);
   });
 
-  // Exit cleanly if plugin files are uninstalled while running on Windows.
   const manifestPath = join(PLUGIN_ROOT, 'plugin.json');
   const orphanTimer = setInterval(() => {
     if (!existsSync(manifestPath)) shutdown('plugin_removed');

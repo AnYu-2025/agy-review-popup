@@ -119,6 +119,7 @@ export function classifyToolCall({ toolName = '', args = {}, workspacePaths = []
     return {
       level: 'low',
       readOnly: true,
+      likelyNeedsNativeApproval: false,
       allowRemember: true,
       summary: `Read-only tool: ${name}`,
       detail: redactText(JSON.stringify(redactObject(safeArgs), null, 2), 800),
@@ -129,6 +130,7 @@ export function classifyToolCall({ toolName = '', args = {}, workspacePaths = []
 
   let level = 'medium';
   let allowRemember = true;
+  let likelyNeedsNativeApproval = false;
   let summary = name;
   let detail = '';
   let signature = `tool:${name}`;
@@ -143,11 +145,13 @@ export function classifyToolCall({ toolName = '', args = {}, workspacePaths = []
     if (bypass) {
       level = 'high';
       allowRemember = false;
+      likelyNeedsNativeApproval = true;
       warnings.push('BypassSandbox=true (runs outside terminal sandbox)');
     }
     for (const rule of HIGH_CMD_PATTERNS) {
       if (rule.re.test(cmd)) {
         if (level === 'medium') level = 'high';
+        likelyNeedsNativeApproval = true;
         warnings.push(rule.warn);
       }
     }
@@ -155,6 +159,7 @@ export function classifyToolCall({ toolName = '', args = {}, workspacePaths = []
       if (rule.re.test(cmd)) {
         level = 'critical';
         allowRemember = false;
+        likelyNeedsNativeApproval = true;
         warnings.push(rule.warn);
       }
     }
@@ -165,9 +170,11 @@ export function classifyToolCall({ toolName = '', args = {}, workspacePaths = []
     if (SENSITIVE_FILE_RE.test(filePath)) {
       level = 'critical';
       allowRemember = false;
+      likelyNeedsNativeApproval = true;
       warnings.push('Targets sensitive configuration or credential file');
     } else if (isOutsideWorkspaces(filePath, workspacePaths)) {
       level = 'high';
+      likelyNeedsNativeApproval = true;
       warnings.push('File path is outside active workspace');
     }
     if (name === 'edit_file') {
@@ -190,9 +197,11 @@ export function classifyToolCall({ toolName = '', args = {}, workspacePaths = []
     if (paths.some((p) => SENSITIVE_FILE_RE.test(p))) {
       level = 'critical';
       allowRemember = false;
+      likelyNeedsNativeApproval = true;
       warnings.push('Batch edit includes sensitive config or credential file');
     } else if (paths.some((p) => isOutsideWorkspaces(p, workspacePaths))) {
       level = 'high';
+      likelyNeedsNativeApproval = true;
       warnings.push('Batch edit targets path outside workspace');
     }
     if (safeArgs.verify) {
@@ -208,6 +217,7 @@ export function classifyToolCall({ toolName = '', args = {}, workspacePaths = []
       if (rule.re.test(combined)) {
         level = 'critical';
         allowRemember = false;
+        likelyNeedsNativeApproval = true;
         warnings.push(rule.warn);
       }
     }
@@ -217,6 +227,7 @@ export function classifyToolCall({ toolName = '', args = {}, workspacePaths = []
     if (/delete|destroy|drop|purge|force|transfer|secret|publish|merge/i.test(name + ' ' + detail)) {
       level = 'high';
       allowRemember = false;
+      likelyNeedsNativeApproval = true;
       warnings.push('Potentially destructive or irreversible external action');
     }
   }
@@ -224,6 +235,7 @@ export function classifyToolCall({ toolName = '', args = {}, workspacePaths = []
   return {
     level,
     readOnly: false,
+    likelyNeedsNativeApproval,
     allowRemember,
     summary,
     detail,

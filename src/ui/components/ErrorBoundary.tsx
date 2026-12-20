@@ -5,6 +5,8 @@ import type { LanguageCode } from '../../shared/types';
 interface Props {
   language?: LanguageCode;
   fallbackTitle?: string;
+  silentOnError?: boolean;
+  resetKey?: string | number;
   children: React.ReactNode;
 }
 
@@ -23,8 +25,14 @@ export class ErrorBoundary extends React.Component<Props, State> {
     return { hasError: true, errorMessage: error?.message || 'Unexpected render error' };
   }
 
+  componentDidUpdate(prevProps: Props) {
+    if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ hasError: false, errorMessage: '' });
+    }
+  }
+
   componentDidCatch() {
-    // Error is safely isolated to this boundary; hook fail-safe remains intact.
+    // Error is safely isolated to this boundary; Antigravity native flow is untouched.
   }
 
   handleRecover = () => {
@@ -33,7 +41,8 @@ export class ErrorBoundary extends React.Component<Props, State> {
 
   render() {
     if (this.state.hasError) {
-      const t = STRINGS[this.props.language || 'zh-CN'];
+      if (this.props.silentOnError) return null;
+      const t = STRINGS[this.props.language || 'zh-CN'] || STRINGS['zh-CN'];
       return (
         <div className="rp-error-box" role="alert">
           <div className="rp-error-title">{this.props.fallbackTitle || t.errorTitle}</div>

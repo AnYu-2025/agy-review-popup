@@ -7,53 +7,60 @@ import type { HubStatePayload } from '../../src/shared/types';
 function makeState(): HubStatePayload {
   const now = Date.now();
   return {
-    version: '1.0.0',
+    version: '2.0.0',
     serverTime: now,
     overlay: { state: 'mounted', windows: 1, message: '' },
     settings: {
       enabled: true,
       language: 'zh-CN',
       crossConversationOnly: true,
-      failSafeMode: 'ask',
-      waitTimeoutSec: 110,
       floatingOverlay: true,
       overlayPosition: { corner: 'top-right', offsetX: 20, offsetY: 56 },
-      soundEnabled: true,
+      dwellHighRiskMs: 800,
+      dwellNormalMs: 2200,
+      notifyNormalTools: true,
+      alertTtlSec: 300,
+      autoReturnPill: true,
       autoSkipReadOnly: true,
-      rememberTtlMin: 30,
       maxHistory: 80,
     },
     queue: {
       activeConversationId: 'conv-current',
       activeConversationSource: 'overlay',
-      pending: [
+      alerts: [
         {
-          id: 'p-1',
-          createdAt: now,
-          expiresAt: now + 100_000,
-          timeoutMs: 100_000,
+          id: 'a-1',
+          startedAt: now - 4000,
+          alertedAt: now - 3000,
           conversationId: 'conv-other',
           conversationTitle: 'Other Agent Chat',
           stepIdx: 2,
           toolCallId: 'tc-2',
-          toolName: 'write_file',
+          toolName: 'run_command',
           cwd: 'C:\\repo',
           modelName: 'Gemini 4 Neon',
-          lastUserInput: 'Create file',
-          args: { Path: 'C:\\repo\\demo.ts' },
+          lastUserInput: 'Push branch',
+          args: { CommandLine: 'git push origin main', BypassSandbox: true },
           risk: {
-            level: 'medium',
+            level: 'high',
             readOnly: false,
-            allowRemember: true,
-            summary: 'Write demo.ts',
-            detail: 'export const ok = true;',
-            warnings: [],
-            signature: 'write_file:demo.ts',
+            likelyNeedsNativeApproval: true,
+            allowRemember: false,
+            summary: 'Push main branch',
+            detail: 'git push origin main',
+            warnings: ['BypassSandbox=true'],
+            signature: 'run_command:git:push',
           },
-          status: 'pending',
         },
       ],
-      sessionRules: [],
+      returnTarget: {
+        conversationId: 'conv-origin',
+        conversationTitle: 'Origin Coding Chat',
+        jumpedToConversationId: 'conv-other',
+        jumpedToTitle: 'Other Agent Chat',
+        jumpedAt: now - 1000,
+        completed: true,
+      },
       history: [
         {
           id: 'h-1',
@@ -62,43 +69,53 @@ function makeState(): HubStatePayload {
           toolName: 'edit_file',
           summary: 'Edit app.ts',
           riskLevel: 'medium',
-          decision: 'allow',
-          resolution: 'allow',
+          resolution: 'jumped',
           resolvedAt: now - 10_000,
         },
       ],
       stats: {
-        totalReceived: 2,
-        autoPassed: 0,
-        rememberedHits: 0,
+        totalEvents: 4,
+        autoSkippedReadOnly: 1,
         sameChatSkipped: 0,
-        approved: 1,
-        denied: 0,
-        handedOff: 0,
-        timedOut: 0,
+        autoCompletedBeforeAlert: 1,
+        alertsShown: 2,
+        jumpedCount: 1,
+        returnedCount: 0,
+        dismissedCount: 0,
+        autoClearedCount: 0,
       },
     },
   };
 }
 
-describe('App', () => {
-  it('renders pending review queue, switches tabs, and marks data-agi18n-ignore for conflict isolation', () => {
-    const onDecision = vi.fn();
+describe('App (v2 Native Notifier)', () => {
+  it('renders waiting alerts, return banner, switches tabs, and preserves data-agi18n-ignore', () => {
+    const onJump = vi.fn();
+    const onReturn = vi.fn();
     const { container } = render(
-      <App initialState={makeState()} disableNetwork onDecisionOverride={onDecision} />
+      <App initialState={makeState()} disableNetwork onJumpOverride={onJump} onReturnOverride={onReturn} />
     );
 
     expect(container.querySelector('[data-agi18n-ignore="true"]')).toBeInTheDocument();
     expect(screen.getByText('Other Agent Chat')).toBeInTheDocument();
-    expect(screen.getByText(/悬浮层已挂载/)).toBeInTheDocument();
+    expect(screen.getByText(/悬浮提醒已挂载/)).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: '交回原对话' }));
-    expect(onDecision).toHaveBeenCalledWith('p-1', 'handoff', '');
+    fireEvent.click(screen.getByRole('button', { name: /原对话已处理，返回：Origin Coding Chat/ }));
+    expect(onReturn).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(screen.getByRole('tab', { name: '历史记录' }));
+    fireEvent.click(screen.getByRole('button', { name: '前往原对话点原生确认 →' }));
+    expect(onJump).toHaveBeenCalledWith('conv-other');
+
+    fireEvent.click(screen.getByRole('tab', { name: '提醒记录' }));
     expect(screen.getByText('Earlier Chat')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('tab', { name: '设置与保险' }));
-    expect(screen.getByText(/安全声明/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: '设置' }));
+    expect(screen.getByText(/原生无侵入承诺/)).toBeInTheDocument();
+  });
+
+  it('never crashes when receiving an empty or partial state object during startup/reconnect', () => {
+    render(<App initialState={{} as unknown as HubStatePayload} disableNetwork />);
+    expect(screen.getByText('Review Popup')).toBeInTheDocument();
+    expect(screen.getByText('当前没有等待确认的后台对话')).toBeInTheDocument();
   });
 });

@@ -1,4 +1,4 @@
-import type { DecisionAction, HubStatePayload, PluginSettings } from '../shared/types';
+import { isValidHubState, type HubStatePayload, type PluginSettings } from '../shared/types';
 
 function readUiToken(): string {
   try {
@@ -33,7 +33,9 @@ async function apiPost<T>(path: string, body: Record<string, unknown>): Promise<
 export async function fetchState(): Promise<HubStatePayload> {
   const res = await fetch(withToken('/api/state'));
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  return res.json() as Promise<HubStatePayload>;
+  const data = await res.json();
+  if (!isValidHubState(data)) throw new Error('Invalid state payload');
+  return data;
 }
 
 export function subscribeState(
@@ -52,9 +54,10 @@ export function subscribeState(
       onConnection(true);
       retryDelay = 1000;
       try {
-        onState(JSON.parse((evt as MessageEvent).data) as HubStatePayload);
+        const parsed = JSON.parse((evt as MessageEvent).data);
+        if (isValidHubState(parsed)) onState(parsed);
       } catch {
-        // Ignore malformed SSE event safely.
+        // Ignore malformed SSE payloads safely.
       }
     });
     es.onerror = () => {
@@ -75,22 +78,30 @@ export function subscribeState(
   };
 }
 
-export function sendDecision(id: string, action: DecisionAction, reason = '') {
-  return apiPost<{ ok: boolean }>('/api/decide', { id, action, reason });
+export function jumpToConversation(conversationId: string, fromConversationId = '') {
+  return apiPost<{ ok: boolean; navigated: boolean }>('/api/jump', { conversationId, fromConversationId });
+}
+
+export function returnToOriginConversation() {
+  return apiPost<{ ok: boolean; navigated: boolean }>('/api/return', {});
+}
+
+export function clearReturnPill() {
+  return apiPost<{ ok: boolean }>('/api/return/clear', {});
+}
+
+export function dismissAlert(id: string) {
+  return apiPost<{ ok: boolean }>('/api/dismiss', { id });
 }
 
 export function updateSettings(patch: Partial<PluginSettings>) {
   return apiPost<{ ok: boolean; settings: PluginSettings }>('/api/settings', patch as Record<string, unknown>);
 }
 
-export function clearSessionRules(conversationId = '') {
-  return apiPost<{ ok: boolean; removed: number }>('/api/rules/clear', { conversationId });
-}
-
 export function clearHistory() {
   return apiPost<{ ok: boolean }>('/api/history/clear', {});
 }
 
-export function simulateReview(risk: 'medium' | 'critical') {
+export function simulateAlert(risk: 'high' | 'critical') {
   return apiPost<{ ok: boolean }>('/api/simulate', { risk });
 }

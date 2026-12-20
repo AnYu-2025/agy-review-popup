@@ -11,16 +11,16 @@ export interface I18nStrings {
   emptyHistory: string;
   simulateNormal: string;
   simulateCritical: string;
-  sourceChat: string;
   workingDir: string;
-  allowOnce: string;
-  allowSession: string;
-  allowSessionLocked: string;
-  deny: string;
-  handoff: string;
-  denyReasonPlaceholder: string;
-  remainingSec: (sec: number) => string;
+  jumpToNative: string;
+  dismiss: string;
+  dismissAll: string;
+  waitingElapsed: (sec: number) => string;
+  returnReady: (title: string) => string;
+  returnPending: (title: string) => string;
+  returnBtn: string;
   riskLabel: Record<RiskLevel, string>;
+  resolutionLabel: Record<string, string>;
   statusConnected: string;
   statusReconnecting: string;
   overlayMounted: (n: number) => string;
@@ -35,134 +35,150 @@ export interface I18nStrings {
   settingFloating: string;
   settingFloatingDesc: string;
   settingCorner: string;
-  settingFailSafe: string;
-  settingFailSafeAsk: string;
-  settingFailSafePass: string;
+  settingAutoReturn: string;
+  settingAutoReturnDesc: string;
+  settingNotifyNormal: string;
+  settingNotifyNormalDesc: string;
+  settingDwellHigh: string;
+  settingDwellNormal: string;
   settingAutoSkipRead: string;
   settingLanguage: string;
-  settingTimeout: string;
-  activeRulesTitle: string;
-  clearAllRules: string;
   clearHistory: string;
-  noActiveRules: string;
   errorTitle: string;
   errorRecover: string;
   guardrailNote: string;
   overlayBadge: (n: number) => string;
   collapse: string;
+  paneOnlyJumpHint: string;
 }
 
 export const STRINGS: Record<LanguageCode, I18nStrings> = {
   'zh-CN': {
     appTitle: 'Review Popup',
-    subtitle: '跨对话权限审阅中心',
-    tabPending: '待审阅',
-    tabHistory: '历史记录',
-    tabSettings: '设置与保险',
-    emptyPendingTitle: '当前没有待审阅的权限请求',
-    emptyPendingDesc: '当其他后台对话触发命令执行或文件写入时，审阅选项卡片会实时弹出在这里（以及窗口悬浮层）。',
-    emptyHistory: '暂无审阅记录。',
-    simulateNormal: '模拟普通审阅',
-    simulateCritical: '模拟高危审阅',
-    sourceChat: '来源对话',
+    subtitle: '跨对话原生权限提醒 · 一键往返跳转',
+    tabPending: '待确认',
+    tabHistory: '提醒记录',
+    tabSettings: '设置',
+    emptyPendingTitle: '当前没有等待确认的后台对话',
+    emptyPendingDesc: '当其他后台对话触发 Antigravity 原生权限确认时，这里与当前窗口角落会弹出极简提醒，一键跳转去点原装选项框，点完再一键返回。',
+    emptyHistory: '暂无提醒记录。',
+    simulateNormal: '预览提醒卡片',
+    simulateCritical: '预览高危提醒',
     workingDir: '目录',
-    allowOnce: '允许本次',
-    allowSession: '本对话同类免审',
-    allowSessionLocked: '高危操作禁止记忆，必须逐次确认',
-    deny: '拒绝',
-    handoff: '交回原对话',
-    denyReasonPlaceholder: '可选：填写拒绝理由发给 Agent...',
-    remainingSec: (sec) => `${Math.max(0, sec)}s 后交回原生弹窗`,
+    jumpToNative: '前往原对话点原生确认 →',
+    dismiss: '忽略',
+    dismissAll: '全部忽略',
+    waitingElapsed: (sec) => `已等待 ${Math.max(0, sec)}s · 等待原生权限确认`,
+    returnReady: (title) => `✓ 原对话已处理，返回：${title}`,
+    returnPending: (title) => `← 返回刚才的对话：${title}`,
+    returnBtn: '返回',
     riskLabel: {
       low: '低风险',
-      medium: '常规写入',
+      medium: '常规操作',
       high: '高风险',
       critical: '极高风险',
     },
-    statusConnected: '实时连接中',
-    statusReconnecting: '断线重连中（Hook 自动降级保护）',
-    overlayMounted: (n) => `悬浮层已挂载 (${n} 窗口)`,
-    overlayPaneOnly: '侧边栏安全模式（未检测到调试端口）',
-    overlayDisabled: '悬浮层已关闭',
-    pausedBanner: '跨对话拦截已暂停，所有权限将直接由原对话原生弹窗处理。',
-    resumeBtn: '恢复拦截',
-    pauseBtn: '暂停拦截',
-    settingEnabled: '启用跨对话权限弹窗',
-    settingCrossOnly: '仅在“其他对话”时弹出',
-    settingCrossOnlyDesc: '如果你当前正停留在发起请求的原对话中，直接交由原生弹窗，避免重复弹出。',
-    settingFloating: '启用窗口悬浮弹窗（需 --remote-debugging-port）',
-    settingFloatingDesc: '通过独立隔离 Shadow DOM 挂载，避让桌宠且屏蔽汉化改写；端口不可用时自动降级到侧边栏。',
-    settingCorner: '悬浮弹窗停靠角落（默认右上角避让哈基米桌宠）',
-    settingFailSafe: '超时 / 崩溃保险策略',
-    settingFailSafeAsk: '交回原生确认弹窗（推荐，安全兜底）',
-    settingFailSafePass: '透传交由 Antigravity 默认策略处理',
-    settingAutoSkipRead: '自动放行纯只读工具（不打扰）',
+    resolutionLabel: {
+      jumped: '已跳转',
+      tool_finished: '已完成',
+      tool_denied_or_failed: '已结束',
+      turn_stopped: '对话停止',
+      visited_conversation: '已切换查看',
+      dismissed: '已忽略',
+      expired: '已自动过期',
+    },
+    statusConnected: '实时运行中',
+    statusReconnecting: '重连中（零阻塞，不影响原生审批）',
+    overlayMounted: (n) => `悬浮提醒已挂载 (${n} 窗口)`,
+    overlayPaneOnly: '侧边栏模式（未开启调试端口）',
+    overlayDisabled: '悬浮提醒已关闭',
+    pausedBanner: '跨对话提醒已暂停，所有对话保持原生默认行为。',
+    resumeBtn: '恢复提醒',
+    pauseBtn: '暂停提醒',
+    settingEnabled: '启用跨对话原生权限提醒',
+    settingCrossOnly: '仅在“其他对话”等待时提醒',
+    settingCrossOnlyDesc: '如果你正在当前对话中查看原生弹窗，自动静默不打扰。',
+    settingFloating: '启用当前窗口角落悬浮提醒（需 --remote-debugging-port）',
+    settingFloatingDesc: '独立 Shadow DOM 隔离挂载，绝不篡改原生界面、避让桌宠且屏蔽汉化。',
+    settingCorner: '悬浮提醒停靠角落（默认右上角避让桌宠）',
+    settingAutoReturn: '跳转后显示“一键返回原对话”胶囊',
+    settingAutoReturnDesc: '点完原对话的系统原生确认框后，可一键回到刚才正在聊天的对话。',
+    settingNotifyNormal: '也提醒常规写入/沙盒命令（超时未结束时）',
+    settingNotifyNormalDesc: '关闭后仅对沙盒外命令、工作区外文件写入及高危工具弹窗提醒。',
+    settingDwellHigh: '高风险/沙盒外操作提醒延迟（毫秒）',
+    settingDwellNormal: '常规操作防误报延迟（毫秒）',
+    settingAutoSkipRead: '自动忽略纯只读工具',
     settingLanguage: '界面语言',
-    settingTimeout: '单次审阅超时（秒）',
-    activeRulesTitle: '当前会话已记忆的放行规则',
-    clearAllRules: '清空全部规则',
-    clearHistory: '清空历史',
-    noActiveRules: '暂无已记忆规则',
-    errorTitle: '卡片渲染异常，已自动隔离崩溃',
-    errorRecover: '恢复显示',
-    guardrailNote: '安全声明：本插件绝不绕过 Antigravity 系统安全策略或 agy-github 等其他插件的强制确认 / 拦截护栏。',
-    overlayBadge: (n) => `${n} 条跨对话待审阅`,
+    clearHistory: '清空记录',
+    errorTitle: '提醒卡片已自动容错隔离',
+    errorRecover: '刷新',
+    guardrailNote: '原生无侵入承诺：v2 版本不拦截任何工具调用、不开第二套审批框，100% 由 Antigravity 系统原装弹窗处理权限，零阻塞且绝不冲突。',
+    overlayBadge: (n) => `${n} 个后台对话待确认`,
     collapse: '收起',
+    paneOnlyJumpHint: '未检测到窗口悬浮桥接，请在左侧对话列表点击该对话处理原生弹窗。',
   },
   en: {
     appTitle: 'Review Popup',
-    subtitle: 'Cross-Conversation Approval Hub',
-    tabPending: 'Pending',
+    subtitle: 'Native Approval Notifier & One-Click Round-Trip',
+    tabPending: 'Waiting',
     tabHistory: 'History',
-    tabSettings: 'Settings & Fail-Safe',
-    emptyPendingTitle: 'No pending permission requests',
-    emptyPendingDesc: 'When another background conversation invokes a write or command tool, its review card pops up here in real time.',
-    emptyHistory: 'No review history yet.',
-    simulateNormal: 'Simulate Normal',
-    simulateCritical: 'Simulate Critical',
-    sourceChat: 'Source Chat',
+    tabSettings: 'Settings',
+    emptyPendingTitle: 'No background conversations waiting',
+    emptyPendingDesc: 'When a background chat pauses for Antigravity native approval, a lightweight toast appears here and in your active window with one-click jump & return.',
+    emptyHistory: 'No notification history yet.',
+    simulateNormal: 'Preview Alert',
+    simulateCritical: 'Preview Critical Alert',
     workingDir: 'CWD',
-    allowOnce: 'Allow Once',
-    allowSession: 'Allow in Chat',
-    allowSessionLocked: 'Critical/unsafe operations cannot be remembered',
-    deny: 'Deny',
-    handoff: 'Hand off to Native',
-    denyReasonPlaceholder: 'Optional reason sent back to the agent...',
-    remainingSec: (sec) => `Auto handoff in ${Math.max(0, sec)}s`,
+    jumpToNative: 'Jump to Native Prompt →',
+    dismiss: 'Dismiss',
+    dismissAll: 'Dismiss All',
+    waitingElapsed: (sec) => `Waiting ${Math.max(0, sec)}s · Native approval pending`,
+    returnReady: (title) => `✓ Done — Return to: ${title}`,
+    returnPending: (title) => `← Return to: ${title}`,
+    returnBtn: 'Return',
     riskLabel: {
       low: 'LOW',
-      medium: 'MEDIUM',
+      medium: 'NORMAL',
       high: 'HIGH',
       critical: 'CRITICAL',
     },
-    statusConnected: 'Live Connected',
-    statusReconnecting: 'Reconnecting (Fail-safe active)',
+    resolutionLabel: {
+      jumped: 'Jumped',
+      tool_finished: 'Completed',
+      tool_denied_or_failed: 'Ended',
+      turn_stopped: 'Stopped',
+      visited_conversation: 'Visited',
+      dismissed: 'Dismissed',
+      expired: 'Expired',
+    },
+    statusConnected: 'Live',
+    statusReconnecting: 'Reconnecting (non-blocking)',
     overlayMounted: (n) => `Overlay Mounted (${n})`,
     overlayPaneOnly: 'Side Pane Mode (no debug port)',
     overlayDisabled: 'Overlay Off',
-    pausedBanner: 'Cross-conversation popup is paused; requests go directly to native prompts.',
+    pausedBanner: 'Cross-conversation notifications are paused.',
     resumeBtn: 'Resume',
     pauseBtn: 'Pause',
-    settingEnabled: 'Enable Cross-Conversation Review Popup',
-    settingCrossOnly: 'Popup only for background conversations',
-    settingCrossOnlyDesc: 'Skips popup when you are already viewing the source conversation to prevent duplicate dialogs.',
-    settingFloating: 'Enable Floating Window Overlay (requires --remote-debugging-port)',
-    settingFloatingDesc: 'Isolated Shadow DOM away from desktop pets and i18n observers; degrades gracefully to side pane.',
-    settingCorner: 'Overlay Corner (top-right avoids bottom-right pets)',
-    settingFailSafe: 'Timeout / Crash Fail-Safe Policy',
-    settingFailSafeAsk: 'Hand off to native prompt (Recommended)',
-    settingFailSafePass: 'Passthrough to default Antigravity policy',
+    settingEnabled: 'Enable Cross-Conversation Native Alerts',
+    settingCrossOnly: 'Alert only for background conversations',
+    settingCrossOnlyDesc: 'Stays silent when you are already viewing the source conversation.',
+    settingFloating: 'Enable Floating Window Toast (requires --remote-debugging-port)',
+    settingFloatingDesc: 'Isolated Shadow DOM that never mutates native dialogs or conflicts with pets/i18n.',
+    settingCorner: 'Toast Corner (top-right avoids bottom-right pets)',
+    settingAutoReturn: 'Show one-click Return Pill after jumping',
+    settingAutoReturnDesc: 'After clicking the native prompt, bounce straight back to your previous chat.',
+    settingNotifyNormal: 'Also alert on routine mutating tools if still waiting',
+    settingNotifyNormalDesc: 'When off, only alerts on BypassSandbox, outside-workspace writes, and high-risk calls.',
+    settingDwellHigh: 'High-risk / BypassSandbox dwell delay (ms)',
+    settingDwellNormal: 'Routine tool debounce delay (ms)',
     settingAutoSkipRead: 'Auto-skip pure read-only tools',
-    settingLanguage: 'Display Language',
-    settingTimeout: 'Review Wait Timeout (sec)',
-    activeRulesTitle: 'Active Per-Conversation Remember Rules',
-    clearAllRules: 'Revoke All',
+    settingLanguage: 'Language',
     clearHistory: 'Clear History',
-    noActiveRules: 'No active session rules',
-    errorTitle: 'Card render error isolated safely',
-    errorRecover: 'Recover',
-    guardrailNote: 'Safety note: Never bypasses Antigravity security boundaries or stricter PreToolUse guardrails such as agy-github.',
-    overlayBadge: (n) => `${n} Pending Review`,
+    errorTitle: 'Notification card safely isolated',
+    errorRecover: 'Reload',
+    guardrailNote: 'Native-first guarantee: v2 never blocks tool calls or spawns a second approval box. All approvals stay 100% native in Antigravity.',
+    overlayBadge: (n) => `${n} Background Chat Waiting`,
     collapse: 'Minimize',
+    paneOnlyJumpHint: 'Floating overlay not attached; select this chat in the sidebar to answer its native prompt.',
   },
 };

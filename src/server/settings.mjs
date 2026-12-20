@@ -5,13 +5,14 @@ export const DEFAULT_SETTINGS = Object.freeze({
   enabled: true,
   language: 'zh-CN',
   crossConversationOnly: true,
-  failSafeMode: 'ask',
-  waitTimeoutSec: 110,
   floatingOverlay: true,
   overlayPosition: Object.freeze({ corner: 'top-right', offsetX: 20, offsetY: 56 }),
-  soundEnabled: true,
+  dwellHighRiskMs: 800,
+  dwellNormalMs: 2200,
+  notifyNormalTools: true,
+  alertTtlSec: 300,
+  autoReturnPill: true,
   autoSkipReadOnly: true,
-  rememberTtlMin: 30,
   maxHistory: 80,
 });
 
@@ -31,17 +32,18 @@ export function sanitizeSettings(raw = {}, base = DEFAULT_SETTINGS) {
     language: raw?.language === 'en' || raw?.language === 'zh-CN' ? raw.language : base.language,
     crossConversationOnly:
       typeof raw?.crossConversationOnly === 'boolean' ? raw.crossConversationOnly : base.crossConversationOnly,
-    failSafeMode: raw?.failSafeMode === 'passthrough' || raw?.failSafeMode === 'ask' ? raw.failSafeMode : base.failSafeMode,
-    waitTimeoutSec: clampInt(raw?.waitTimeoutSec, 15, 115, base.waitTimeoutSec),
     floatingOverlay: typeof raw?.floatingOverlay === 'boolean' ? raw.floatingOverlay : base.floatingOverlay,
     overlayPosition: {
       corner,
       offsetX: clampInt(pos.offsetX, 8, 240, base.overlayPosition.offsetX),
       offsetY: clampInt(pos.offsetY, 8, 240, base.overlayPosition.offsetY),
     },
-    soundEnabled: typeof raw?.soundEnabled === 'boolean' ? raw.soundEnabled : base.soundEnabled,
+    dwellHighRiskMs: clampInt(raw?.dwellHighRiskMs, 0, 5000, base.dwellHighRiskMs),
+    dwellNormalMs: clampInt(raw?.dwellNormalMs, 300, 10000, base.dwellNormalMs),
+    notifyNormalTools: typeof raw?.notifyNormalTools === 'boolean' ? raw.notifyNormalTools : base.notifyNormalTools,
+    alertTtlSec: clampInt(raw?.alertTtlSec, 30, 1800, base.alertTtlSec),
+    autoReturnPill: typeof raw?.autoReturnPill === 'boolean' ? raw.autoReturnPill : base.autoReturnPill,
     autoSkipReadOnly: typeof raw?.autoSkipReadOnly === 'boolean' ? raw.autoSkipReadOnly : base.autoSkipReadOnly,
-    rememberTtlMin: clampInt(raw?.rememberTtlMin, 1, 240, base.rememberTtlMin),
     maxHistory: clampInt(raw?.maxHistory, 10, 300, base.maxHistory),
   };
 }

@@ -1,104 +1,124 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ReviewQueue } from '../src/server/queue.mjs';
+import { AlertManager } from '../src/server/queue.mjs';
 import { DEFAULT_SETTINGS } from '../src/server/settings.mjs';
 import { APP_DOCUMENT, isAntigravityAppTarget } from '../src/server/cdp-overlay.mjs';
 
-test('queue skips same-conversation requests when crossConversationOnly is enabled and refreshes heartbeat', async () => {
+test('skips same-conversation events when crossConversationOnly is enabled and refreshes heartbeat', async () => {
   let fakeNow = 100_000;
-  let settings = { ...DEFAULT_SETTINGS, crossConversationOnly: true };
-  const queue = new ReviewQueue({ getSettings: () => settings, now: () => fakeNow });
-  queue.setActiveConversation('conv-A', 'overlay');
+  const settings = { ...DEFAULT_SETTINGS, crossConversationOnly: true, dwellHighRiskMs: 10, dwellNormalMs: 10 };
+  const mgr = new AlertManager({ getSettings: () => settings, now: () => fakeNow });
+  mgr.setActiveConversation('conv-A', 'overlay');
 
-  const res = await queue.submit({
+  const r1 = await mgr.onPreToolUse({
     conversationId: 'conv-A',
-    toolCall: { name: 'run_command', args: { CommandLine: 'npm test' } },
+    toolCall: { id: 'tc-1', name: 'run_command', args: { CommandLine: 'npm test', BypassSandbox: true } },
   });
-  assert.equal(res.decision, 'passthrough');
-  assert.equal(queue.stats.sameChatSkipped, 1);
-  assert.equal(queue.pending.size, 0);
+  assert.equal(r1.tracked, false);
+  assert.equal(r1.reason, 'same_conversation');
+  assert.equal(mgr.stats.sameChatSkipped, 1);
 
-  // Advance 50s and send heartbeat: active conversation stays fresh beyond 60s total
+  // Heartbeat keeps active conversation fresh beyond 60s total
   fakeNow += 50_000;
-  queue.setActiveConversation('conv-A', 'overlay');
+  mgr.setActiveConversation('conv-A', 'overlay');
   fakeNow += 30_000;
-  const res2 = await queue.submit({
+  const r2 = await mgr.onPreToolUse({
     conversationId: 'conv-A',
-    toolCall: { name: 'run_command', args: { CommandLine: 'npm test' } },
+    toolCall: { id: 'tc-2', name: 'run_command', args: { CommandLine: 'npm test' } },
   });
-  assert.equal(res2.decision, 'passthrough');
-  assert.equal(queue.stats.sameChatSkipped, 2);
+  assert.equal(r2.tracked, false);
+  assert.equal(mgr.stats.sameChatSkipped, 2);
 
-  // Navigating away from any conversation clears activeConversationId cleanly
-  queue.setActiveConversation('', 'overlay');
-  assert.equal(queue.snapshot().activeConversationId, '');
+  mgr.setActiveConversation('', 'overlay');
+  assert.equal(mgr.snapshot().activeConversationId, '');
+  mgr.dispose();
 });
 
-test('queue pops up for background conversation, supports allow_session, and blocks remember for critical ops', async () => {
-  let settings = { ...DEFAULT_SETTINGS, crossConversationOnly: true, waitTimeoutSec: 30 };
-  const queue = new ReviewQueue({
+test('fast sandboxed tools are auto-canceled by PostToolUse before dwell expires (zero false popups)', async () => {
+  const settings = { ...DEFAULT_SETTINGS, dwellHighRiskMs: 120, dwellNormalMs: 120 };
+  const mgr = new AlertManager({ getSettings: () => settings });
+  mgr.setActiveConversation('conv-active', 'overlay');
+
+  await mgr.onPreToolUse({
+    conversationId: 'conv-bg',
+    toolCall: { id: 'tc-fast', name: 'run_command', args: { CommandLine: 'echo ok' } },
+  });
+  // Finishes in 20ms -> before 120ms dwell
+  await new Promise((r) => setTimeout(r, 20));
+  mgr.onPostToolUse({
+    conversationId: 'conv-bg',
+    toolCall: { id: 'tc-fast', name: 'run_command' },
+  });
+
+  await new Promise((r) => setTimeout(r, 140));
+  assert.equal(mgr.snapshot().alerts.length, 0);
+  assert.equal(mgr.stats.autoCompletedBeforeAlert, 1);
+  assert.equal(mgr.stats.alertsShown, 0);
+  mgr.dispose();
+});
+
+test('waiting background tool alerts after dwell, supports one-click jump & round-trip return', async () => {
+  const settings = { ...DEFAULT_SETTINGS, dwellHighRiskMs: 40, dwellNormalMs: 80, autoReturnPill: true };
+  const mgr = new AlertManager({
     getSettings: () => settings,
-    resolveTitle: async () => 'Background Build Chat',
+    resolveTitle: async (id) => (id === 'conv-bg' ? 'Background Deploy' : 'Current Coding Chat'),
   });
-  queue.setActiveConversation('conv-active', 'overlay');
+  mgr.setActiveConversation('conv-active', 'overlay');
 
-  // 1. Medium risk background request -> allow_session
-  const p1 = queue.submit({
+  await mgr.onPreToolUse({
     conversationId: 'conv-bg',
-    toolCall: { id: 't1', name: 'run_command', args: { CommandLine: 'npm test' } },
+    toolCall: { id: 'tc-wait', name: 'run_command', args: { CommandLine: 'git push origin main', BypassSandbox: true } },
   });
-  await new Promise((r) => setTimeout(r, 15));
-  const pending1 = queue.snapshot().pending;
-  assert.equal(pending1.length, 1);
-  assert.equal(pending1[0].conversationTitle, 'Background Build Chat');
+  await new Promise((r) => setTimeout(r, 70));
 
-  const d1 = queue.decide(pending1[0].id, 'allow_session');
-  assert.equal(d1.ok, true);
-  assert.equal((await p1).decision, 'allow');
+  const snap1 = mgr.snapshot();
+  assert.equal(snap1.alerts.length, 1);
+  assert.equal(snap1.alerts[0].conversationTitle, 'Background Deploy');
 
-  // 2. Same signature in same background conversation auto-allows via session rule
-  const r2 = await queue.submit({
-    conversationId: 'conv-bg',
-    toolCall: { id: 't2', name: 'run_command', args: { CommandLine: 'npm test --verbose' } },
-  });
-  assert.equal(r2.decision, 'allow');
-  assert.equal(queue.stats.rememberedHits, 1);
+  // User clicks Jump to Native Prompt
+  const jump = await mgr.prepareJump('conv-bg', { fromConversationId: 'conv-active' });
+  assert.equal(jump.ok, true);
+  assert.equal(jump.targetConversationId, 'conv-bg');
+  assert.equal(mgr.snapshot().alerts.length, 0);
+  assert.equal(mgr.snapshot().returnTarget.conversationId, 'conv-active');
+  assert.equal(mgr.snapshot().returnTarget.conversationTitle, 'Current Coding Chat');
+  assert.equal(mgr.snapshot().returnTarget.completed, false);
 
-  // 3. Critical request cannot be remembered even if allow_session is requested
-  const p3 = queue.submit({
-    conversationId: 'conv-bg',
-    toolCall: { id: 't3', name: 'run_command', args: { CommandLine: 'git push --force origin main' } },
-  });
-  await new Promise((r) => setTimeout(r, 15));
-  const item3 = queue.snapshot().pending[0];
-  assert.equal(item3.risk.allowRemember, false);
-  const d3 = queue.decide(item3.id, 'allow_session');
-  assert.equal(d3.resolution, 'allow_once_high_risk');
-  assert.equal((await p3).decision, 'allow');
-  assert.equal(queue.snapshot().sessionRules.some((r) => r.signature.includes('push')), false);
+  // User approves native prompt -> PostToolUse fires -> return pill marks completed
+  mgr.onPostToolUse({ conversationId: 'conv-bg', toolCall: { id: 'tc-wait', name: 'run_command' } });
+  assert.equal(mgr.snapshot().returnTarget.completed, true);
+
+  // User clicks Return Pill
+  const ret = mgr.consumeReturn();
+  assert.equal(ret.ok, true);
+  assert.equal(ret.targetConversationId, 'conv-active');
+  assert.equal(mgr.snapshot().returnTarget, null);
+  mgr.dispose();
 });
 
-test('queue fails safe to native ask on timeout and dispose', async () => {
-  let settings = { ...DEFAULT_SETTINGS, waitTimeoutSec: 0.08, failSafeMode: 'ask' };
-  const queue = new ReviewQueue({ getSettings: () => settings });
+test('visiting the waiting conversation or Stop event clears alerts automatically', async () => {
+  const settings = { ...DEFAULT_SETTINGS, dwellHighRiskMs: 0 };
+  const mgr = new AlertManager({ getSettings: () => settings });
+  mgr.setActiveConversation('conv-active', 'overlay');
 
-  const pTimeout = queue.submit({
-    conversationId: 'conv-timeout',
-    toolCall: { name: 'write_file', args: { Path: '/tmp/a.txt', Content: 'hi' } },
+  await mgr.onPreToolUse({
+    conversationId: 'conv-bg-1',
+    toolCall: { id: 'tc-a', name: 'run_command', args: { CommandLine: 'npm run deploy', BypassSandbox: true } },
   });
-  const resTimeout = await pTimeout;
-  assert.equal(resTimeout.decision, 'ask');
-  assert.equal(queue.stats.timedOut, 1);
+  assert.equal(mgr.snapshot().alerts.length, 1);
 
-  settings = { ...DEFAULT_SETTINGS, waitTimeoutSec: 30, failSafeMode: 'ask' };
-  const pDispose = queue.submit({
-    conversationId: 'conv-dispose',
-    toolCall: { name: 'write_file', args: { Path: '/tmp/b.txt', Content: 'hi' } },
+  mgr.setActiveConversation('conv-bg-1', 'overlay');
+  assert.equal(mgr.snapshot().alerts.length, 0);
+
+  await mgr.onPreToolUse({
+    conversationId: 'conv-bg-2',
+    toolCall: { id: 'tc-b', name: 'run_command', args: { CommandLine: 'npm run deploy', BypassSandbox: true } },
   });
-  await new Promise((r) => setTimeout(r, 15));
-  queue.dispose();
-  const resDispose = await pDispose;
-  assert.equal(resDispose.decision, 'ask');
+  assert.equal(mgr.snapshot().alerts.length, 1);
+
+  mgr.onStop({ conversationId: 'conv-bg-2', terminationReason: 'USER_CANCELED' });
+  assert.equal(mgr.snapshot().alerts.length, 0);
+  mgr.dispose();
 });
 
 test('CDP target filter matches versioned main.js and loopback targets only', () => {
