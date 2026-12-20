@@ -127,12 +127,16 @@ function mountOverlay() {
     </ErrorBoundary>
   );
 
-  // Report active conversation ID whenever SPA route changes or periodically.
+  // Report active conversation ID on SPA route change + periodic 20s heartbeat
+  // so long-lived stays in the same chat never expire the same-conversation filter.
   let lastConv = '';
+  let lastHeartbeatAt = 0;
   const reportActive = () => {
     const cid = parseActiveConversationFromUrl();
-    if (cid && cid !== lastConv) {
+    const now = Date.now();
+    if (cid !== lastConv || (cid && now - lastHeartbeatAt >= 20_000)) {
       lastConv = cid;
+      lastHeartbeatAt = now;
       sendToSidecar({ type: 'active_conversation', conversationId: cid });
     }
   };

@@ -4,9 +4,10 @@ import { ReviewQueue } from '../src/server/queue.mjs';
 import { DEFAULT_SETTINGS } from '../src/server/settings.mjs';
 import { APP_DOCUMENT, isAntigravityAppTarget } from '../src/server/cdp-overlay.mjs';
 
-test('queue skips same-conversation requests when crossConversationOnly is enabled', async () => {
+test('queue skips same-conversation requests when crossConversationOnly is enabled and refreshes heartbeat', async () => {
+  let fakeNow = 100_000;
   let settings = { ...DEFAULT_SETTINGS, crossConversationOnly: true };
-  const queue = new ReviewQueue({ getSettings: () => settings });
+  const queue = new ReviewQueue({ getSettings: () => settings, now: () => fakeNow });
   queue.setActiveConversation('conv-A', 'overlay');
 
   const res = await queue.submit({
@@ -16,6 +17,21 @@ test('queue skips same-conversation requests when crossConversationOnly is enabl
   assert.equal(res.decision, 'passthrough');
   assert.equal(queue.stats.sameChatSkipped, 1);
   assert.equal(queue.pending.size, 0);
+
+  // Advance 50s and send heartbeat: active conversation stays fresh beyond 60s total
+  fakeNow += 50_000;
+  queue.setActiveConversation('conv-A', 'overlay');
+  fakeNow += 30_000;
+  const res2 = await queue.submit({
+    conversationId: 'conv-A',
+    toolCall: { name: 'run_command', args: { CommandLine: 'npm test' } },
+  });
+  assert.equal(res2.decision, 'passthrough');
+  assert.equal(queue.stats.sameChatSkipped, 2);
+
+  // Navigating away from any conversation clears activeConversationId cleanly
+  queue.setActiveConversation('', 'overlay');
+  assert.equal(queue.snapshot().activeConversationId, '');
 });
 
 test('queue pops up for background conversation, supports allow_session, and blocks remember for critical ops', async () => {

@@ -70,7 +70,6 @@ export class ReviewQueue {
 
   setActiveConversation(conversationId, source = 'unknown') {
     const id = String(conversationId || '').trim();
-    if (!id) return;
     const changed = this.activeConversation.id !== id;
     this.activeConversation = { id, source, updatedAt: this.now() };
     if (changed) this.emitChange();
