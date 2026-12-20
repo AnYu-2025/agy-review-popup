@@ -1,0 +1,287 @@
+import http from 'node:http';
+import crypto from 'node:crypto';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { extname, join, resolve } from 'node:path';
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+};
+
+function readJsonBody(req, maxBytes = 256 * 1024) {
+  return new Promise((resolvePromise, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > maxBytes) {
+        reject(new Error('Payload too large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      try {
+        const text = Buffer.concat(chunks).toString('utf8').trim();
+        resolvePromise(text ? JSON.parse(text) : {});
+      } catch {
+        reject(new Error('Invalid JSON payload'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function sendJson(res, status, data) {
+  const body = JSON.stringify(data);
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store',
+    'Content-Length': Buffer.byteLength(body),
+  });
+  res.end(body);
+}
+
+function constantTimeEq(a, b) {
+  const bufA = Buffer.from(String(a || ''));
+  const bufB = Buffer.from(String(b || ''));
+  if (bufA.length !== bufB.length || bufA.length === 0) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+export function createReviewServer({
+  queue,
+  settingsStore,
+  uiDistDir,
+  sidecarUiToken = '',
+  hookToken = crypto.randomBytes(24).toString('hex'),
+  getOverlayHealth = () => ({ state: 'pane_only', windows: 0, message: '' }),
+  onSettingsChanged = () => {},
+  preloadPath = '',
+  version = '1.0.0',
+}) {
+  const sseClients = new Set();
+
+  function buildPayload() {
+    return {
+      version,
+      queue: queue.snapshot(),
+      settings: settingsStore.value,
+      overlay: getOverlayHealth(),
+      serverTime: Date.now(),
+    };
+  }
+
+  function broadcastSse() {
+    const data = `event: state\ndata: ${JSON.stringify(buildPayload())}\n\n`;
+    for (const res of sseClients) {
+      try {
+        res.write(data);
+      } catch {
+        sseClients.delete(res);
+      }
+    }
+  }
+
+  function checkUiAuth(req, url) {
+    if (!sidecarUiToken) return true;
+    const tokenFromQuery = url.searchParams.get('token') || '';
+    const tokenFromHeader = String(req.headers['x-sidecar-token'] || '');
+    return constantTimeEq(tokenFromQuery, sidecarUiToken) || constantTimeEq(tokenFromHeader, sidecarUiToken);
+  }
+
+  function checkHookAuth(req) {
+    const header = String(req.headers['x-review-popup-token'] || '');
+    return constantTimeEq(header, hookToken);
+  }
+
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url || '/', 'http://127.0.0.1');
+    const pathname = url.pathname;
+
+    try {
+      if (pathname === '/api/health' && req.method === 'GET') {
+        return sendJson(res, 200, {
+          ok: true,
+          version,
+          pid: process.pid,
+          pendingCount: queue.pending.size,
+          overlay: getOverlayHealth(),
+          sseClients: sseClients.size,
+        });
+      }
+
+      // Hook endpoint: strictly authenticated by runtime.json hookToken.
+      if (pathname === '/api/hook/review' && req.method === 'POST') {
+        if (!checkHookAuth(req)) {
+          return sendJson(res, 401, { error: 'Unauthorized hook token' });
+        }
+        const payload = await readJsonBody(req);
+        const result = await queue.submit(payload);
+        return sendJson(res, 200, result);
+      }
+
+      // All UI APIs require Sidecar UI token when set.
+      if (pathname.startsWith('/api/')) {
+        if (!checkUiAuth(req, url)) {
+          return sendJson(res, 401, { error: 'Unauthorized UI token' });
+        }
+
+        if (pathname === '/api/state' && req.method === 'GET') {
+          return sendJson(res, 200, buildPayload());
+        }
+
+        if (pathname === '/api/events' && req.method === 'GET') {
+          res.writeHead(200, {
+            'Content-Type': 'text/event-stream; charset=utf-8',
+            'Cache-Control': 'no-cache, no-transform',
+            Connection: 'keep-alive',
+          });
+          sseClients.add(res);
+          res.write(`event: state\ndata: ${JSON.stringify(buildPayload())}\n\n`);
+          const ping = setInterval(() => {
+            try { res.write(': ping\n\n'); } catch { clearInterval(ping); sseClients.delete(res); }
+          }, 15000);
+          ping.unref?.();
+          req.on('close', () => {
+            clearInterval(ping);
+            sseClients.delete(res);
+          });
+          return;
+        }
+
+        if (pathname === '/api/decide' && req.method === 'POST') {
+          const body = await readJsonBody(req);
+          const result = queue.decide(String(body.id || ''), String(body.action || ''), {
+            reason: String(body.reason || ''),
+          });
+          return sendJson(res, result.ok ? 200 : 404, result);
+        }
+
+        if (pathname === '/api/settings' && req.method === 'POST') {
+          const body = await readJsonBody(req);
+          const updated = settingsStore.patch(body);
+          onSettingsChanged(updated);
+          broadcastSse();
+          return sendJson(res, 200, { ok: true, settings: updated });
+        }
+
+        if (pathname === '/api/rules/clear' && req.method === 'POST') {
+          const body = await readJsonBody(req);
+          const removed = queue.clearSessionRules(body.conversationId || '');
+          return sendJson(res, 200, { ok: true, removed });
+        }
+
+        if (pathname === '/api/history/clear' && req.method === 'POST') {
+          queue.clearHistory();
+          return sendJson(res, 200, { ok: true });
+        }
+
+        if (pathname === '/api/active-conversation' && req.method === 'POST') {
+          const body = await readJsonBody(req);
+          queue.setActiveConversation(body.conversationId || '', body.source || 'ui');
+          return sendJson(res, 200, { ok: true });
+        }
+
+        if (pathname === '/api/simulate' && req.method === 'POST') {
+          const body = await readJsonBody(req);
+          const riskMode = String(body.risk || 'medium');
+          const sample =
+            riskMode === 'critical'
+              ? {
+                  conversationId: 'demo-bg-conv-9921',
+                  conversationTitle: 'Background Refactor · Demo',
+                  stepIdx: 12,
+                  modelName: 'Gemini 4 Neon',
+                  cwd: 'C:\\workspace\\demo-app',
+                  forcePopup: true,
+                  toolCall: {
+                    id: `demo_${Date.now()}`,
+                    name: 'run_command',
+                    args: {
+                      CommandLine: 'git push --force origin main',
+                      BypassSandbox: true,
+                      toolSummary: 'Force push main branch (Demo)',
+                    },
+                  },
+                }
+              : {
+                  conversationId: 'demo-bg-conv-4108',
+                  conversationTitle: 'API Migration · Background Chat',
+                  stepIdx: 7,
+                  modelName: 'Gemini 4 Neon',
+                  cwd: 'C:\\workspace\\demo-app',
+                  forcePopup: true,
+                  toolCall: {
+                    id: `demo_${Date.now()}`,
+                    name: 'run_command',
+                    args: {
+                      CommandLine: 'npm run test -- --runInBand',
+                      BypassSandbox: false,
+                      toolSummary: 'Run integration test suite (Demo)',
+                    },
+                  },
+                };
+          // Fire-and-forget simulation so UI receives it immediately over SSE.
+          queue.submit(sample).catch(() => {});
+          return sendJson(res, 202, { ok: true, simulated: true });
+        }
+
+        return sendJson(res, 404, { error: 'Unknown API endpoint' });
+      }
+
+      if (pathname === '/sidecar-preload.js' && req.method === 'GET') {
+        const content = preloadPath && existsSync(preloadPath) ? readFileSync(preloadPath, 'utf8') : '';
+        res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
+        res.end(content);
+        return;
+      }
+
+      // Static React UI assets from dist/ui
+      if (!uiDistDir || !existsSync(uiDistDir)) {
+        res.writeHead(503, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Review Popup UI bundle missing. Run npm run build.');
+        return;
+      }
+
+      const relPath = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
+      const fullPath = resolve(uiDistDir, relPath);
+      const safeRoot = resolve(uiDistDir);
+      if (!fullPath.startsWith(safeRoot)) {
+        res.writeHead(403);
+        res.end('Forbidden');
+        return;
+      }
+      const targetFile = existsSync(fullPath) && statSync(fullPath).isFile() ? fullPath : join(safeRoot, 'index.html');
+      const ext = extname(targetFile).toLowerCase();
+      const raw = readFileSync(targetFile);
+      res.writeHead(200, {
+        'Content-Type': MIME[ext] || 'application/octet-stream',
+        'Cache-Control': ext === '.html' ? 'no-store' : 'public, max-age=3600',
+      });
+      res.end(raw);
+    } catch (err) {
+      sendJson(res, 500, { error: err?.message || 'Internal server error' });
+    }
+  });
+
+  return {
+    server,
+    hookToken,
+    broadcastSse,
+    buildPayload,
+    closeSseClients() {
+      for (const res of sseClients) {
+        try { res.end(); } catch {}
+      }
+      sseClients.clear();
+    },
+  };
+}

@@ -1,0 +1,15 @@
+{
+  "name": "agy-review-popup",
+  "displayName": "Review Popup",
+  "version": "1.0.0",
+  "description": "Cross-conversation real-time permission and tool review popup for Antigravity: review, approve, deny, or hand off pending tool approvals from background conversations right inside your active window.",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "AnYu-2025"
+  },
+  "suggestedPrompts": [
+    "打开跨对话审阅弹窗面板查看待审阅请求",
+    "检查 Review Popup 插件运行状态与保险降级策略",
+    "配置需要跨对话弹窗审阅的工具类型与风险提示"
+  ]
+}
