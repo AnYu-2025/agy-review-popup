@@ -1,23 +1,81 @@
 #!/usr/bin/env node
-// Non-blocking lifecycle notifier hook for agy-review-popup v2.
+// Non-blocking lifecycle notifier hook for agy-review-popup v3.
 // Strict guarantee: NEVER blocks, NEVER opens a duplicate permission dialog,
 // NEVER overrides Antigravity native security prompts or other hooks.
 // Always emits `{}` on stdout so Antigravity handles permissions natively.
 import { existsSync, readFileSync } from 'node:fs';
-import { resolvePluginPaths } from '../src/server/paths.mjs';
+import { resolveRuntimeCandidates } from '../src/server/paths.mjs';
 import { isQuickReadOnlyTool } from '../src/server/risk.mjs';
+
+const MAX_STDIN_BYTES = 512 * 1024;
 
 function emitPass() {
   process.stdout.write('{}\n');
 }
 
-async function readStdin() {
+async function readStdin(timeoutMs = 800) {
   return new Promise((resolve) => {
     const chunks = [];
-    process.stdin.on('data', (c) => chunks.push(c));
-    process.stdin.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
-    process.stdin.on('error', () => resolve(''));
+    let total = 0;
+    let settled = false;
+
+    const tryParseComplete = (buf) => {
+      const txt = buf.toString('utf8').trim();
+      if (!txt.startsWith('{') || !txt.endsWith('}')) return false;
+      try {
+        JSON.parse(txt);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      process.stdin.off('data', onData);
+      process.stdin.off('end', finish);
+      process.stdin.off('close', finish);
+      process.stdin.off('error', finish);
+      process.stdin.pause();
+      if (typeof process.stdin.unref === 'function') {
+        process.stdin.unref();
+      }
+      resolve(Buffer.concat(chunks).toString('utf8'));
+    };
+
+    const onData = (chunk) => {
+      if (settled) return;
+      const buf = typeof chunk === 'string' ? Buffer.from(chunk, 'utf8') : chunk;
+      if (total + buf.length > MAX_STDIN_BYTES) {
+        chunks.push(buf.subarray(0, Math.max(0, MAX_STDIN_BYTES - total)));
+        finish();
+        return;
+      }
+      chunks.push(buf);
+      total += buf.length;
+      if (tryParseComplete(Buffer.concat(chunks))) {
+        finish();
+      }
+    };
+
+    const timer = setTimeout(finish, timeoutMs);
+    process.stdin.on('data', onData);
+    process.stdin.once('end', finish);
+    process.stdin.once('close', finish);
+    process.stdin.once('error', finish);
+    process.stdin.resume();
   });
+}
+
+function readCliEvent(argv = process.argv.slice(2)) {
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === '--event' && i + 1 < argv.length) {
+      return String(argv[i + 1] || '');
+    }
+  }
+  return '';
 }
 
 function normalizeEvent(rawName) {
@@ -28,6 +86,44 @@ function normalizeEvent(rawName) {
   return '';
 }
 
+function parseArgsObject(raw) {
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) return raw;
+  if (typeof raw === 'string') {
+    try {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+    } catch {
+      return {};
+    }
+  }
+  return {};
+}
+
+function normalizePayload(rawPayload) {
+  const p = rawPayload && typeof rawPayload === 'object' ? rawPayload : {};
+  const rawToolCall =
+    p.toolCall && typeof p.toolCall === 'object'
+      ? p.toolCall
+      : p.tool_call && typeof p.tool_call === 'object'
+        ? p.tool_call
+        : {};
+  const toolName = String(rawToolCall.name || p.tool_name || p.toolName || '');
+  const toolArgs = parseArgsObject(rawToolCall.args ?? p.tool_input ?? p.args);
+  const toolCall = {
+    ...rawToolCall,
+    name: toolName,
+    args: toolArgs,
+  };
+  const conversationId = String(p.conversationId || p.conversation_id || '').trim();
+  const hookEventName = String(p.hookEventName || p.hook_event_name || '');
+  return {
+    ...p,
+    conversationId,
+    hookEventName,
+    toolCall,
+  };
+}
+
 async function main() {
   const raw = (await readStdin()).trim();
   if (!raw) {
@@ -35,15 +131,16 @@ async function main() {
     return;
   }
 
-  let payload;
+  let parsed;
   try {
-    payload = JSON.parse(raw);
+    parsed = JSON.parse(raw);
   } catch {
     emitPass();
     return;
   }
 
-  const event = normalizeEvent(payload?.hookEventName);
+  const payload = normalizePayload(parsed);
+  const event = normalizeEvent(payload.hookEventName || readCliEvent());
   if (!event) {
     emitPass();
     return;
@@ -51,7 +148,7 @@ async function main() {
 
   // Fast-path (<5ms) skip for purely read-only tool calls.
   if (event === 'pre_tool_use' || event === 'post_tool_use') {
-    const toolCall = payload?.toolCall && typeof payload.toolCall === 'object' ? payload.toolCall : {};
+    const toolCall = payload.toolCall && typeof payload.toolCall === 'object' ? payload.toolCall : {};
     const toolName = String(toolCall.name || '');
     const args = toolCall.args && typeof toolCall.args === 'object' ? toolCall.args : {};
     if (isQuickReadOnlyTool(toolName, args)) {
@@ -60,8 +157,9 @@ async function main() {
     }
   }
 
-  const { runtimeFile } = resolvePluginPaths(process.env);
-  if (!existsSync(runtimeFile)) {
+  const candidates = resolveRuntimeCandidates(process.env);
+  const runtimeFile = candidates.find((p) => p && existsSync(p));
+  if (!runtimeFile) {
     emitPass();
     return;
   }

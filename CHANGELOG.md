@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.0.1 - 2026-12-20
+- **Fix Real Antigravity Hook Delivery on Windows Without System Node**: Added `scripts/hook-entry.cmd` (falls back seamlessly to bundled `Antigravity.exe` with `ELECTRON_RUN_AS_NODE=1` in ~14ms, portable Node, or `scripts/review-hook.ps1`) and updated `hooks.json` so hooks fire reliably even when `node` is not in Windows `PATH`.
+- **Fix `runtime.json` Discovery Mismatch**: Exported `resolveRuntimeCandidates()` preferring `sidecar_data/.../runtime.json` over mismatched `PLUGIN_DATA`, while keeping `AGY_REVIEW_POPUP_DATA_DIR` strictly isolated for tests.
+- **Broader Hook Coverage & Telemetry**: Changed `hooks.json` matchers to `*` (read-only tools still fast-skip inside `review-hook.mjs`), added `--event` CLI fallback + camelCase/snake_case normalization, and exposed `totalEvents` in `/api/health`.
+
 ## 3.0.0 - 2026-12-20
 - **Codex Pure-White Redesign**: Updated both in-app floating overlay (`360px`, pure `#FFFFFF` surface, `#111827` primary CTA, pure-white return capsule) and native Windows desktop toast to a crisp, OS-theme-independent Codex pure-white aesthetic.
 - **4-Scene Context-Aware Routing**:

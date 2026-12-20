@@ -5,14 +5,15 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { createReviewServer } from '../src/server/http-server.mjs';
+import { resolveRuntimeCandidates } from '../src/server/paths.mjs';
 import { AlertManager } from '../src/server/queue.mjs';
 import { SettingsStore } from '../src/server/settings.mjs';
 
 const HOOK_SCRIPT = resolve('scripts/review-hook.mjs');
 
-function runHookProcess(stdinPayload, envExtra = {}) {
+function runHookProcess(stdinPayload, envExtra = {}, args = []) {
   return new Promise((resolvePromise, reject) => {
-    const child = spawn(process.execPath, [HOOK_SCRIPT], {
+    const child = spawn(process.execPath, [HOOK_SCRIPT, ...args], {
       env: { ...process.env, ...envExtra },
       stdio: ['pipe', 'pipe', 'pipe'],
     });
@@ -149,3 +150,119 @@ test('E2E non-blocking PreToolUse -> Alert -> Jump -> PostToolUse -> Return full
     rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('resolveRuntimeCandidates prefers sidecar_data over PLUGIN_DATA and honors test isolation', () => {
+  const isolated = resolveRuntimeCandidates({
+    AGY_REVIEW_POPUP_DATA_DIR: '/tmp/isolated-data',
+    PLUGIN_DATA: '/tmp/wrong-plugin-data',
+  });
+  assert.deepEqual(isolated, [join('/tmp/isolated-data', 'runtime.json')]);
+
+  const prod = resolveRuntimeCandidates(
+    {
+      ANTIGRAVITY_GEMINI_DIR: '/home/u/.gemini',
+      ANTIGRAVITY_APP_DATA_DIR: 'antigravity',
+      PLUGIN_DATA: '/home/u/.gemini/antigravity/plugin_data/agy-review-popup',
+    },
+    '/home/u'
+  );
+  const sidecarExpected = join(
+    resolve('/home/u/.gemini', 'antigravity'),
+    'sidecar_data',
+    'agy-review-popup',
+    'review-hub',
+    'data',
+    'runtime.json'
+  );
+  assert.equal(prod[0], sidecarExpected);
+  assert.equal(prod[1], join('/home/u/.gemini/antigravity/plugin_data/agy-review-popup', 'runtime.json'));
+});
+
+test('supports --event CLI fallback and snake_case hook payloads', async () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'agy-rp-cli-ev-'));
+  const settingsStore = new SettingsStore(join(tmp, 'settings.json'));
+  settingsStore.patch({ dwellHighRiskMs: 0, dwellNormalMs: 0 });
+  const queue = new AlertManager({ getSettings: () => settingsStore.value, historyFile: join(tmp, 'history.json') });
+  queue.setActiveConversation('active-1', 'overlay');
+
+  const httpBundle = createReviewServer({ queue, settingsStore, uiDistDir: resolve('dist/ui') });
+  await new Promise((r) => httpBundle.server.listen(0, '127.0.0.1', r));
+  const { port } = httpBundle.server.address();
+  writeFileSync(join(tmp, 'runtime.json'), JSON.stringify({ port, token: httpBundle.hookToken }), 'utf8');
+
+  try {
+    const res = await runHookProcess(
+      {
+        conversation_id: 'bg-snake-1',
+        tool_call: { id: 'tc-snake', name: 'run_command', args: { CommandLine: 'git push', BypassSandbox: true } },
+      },
+      { AGY_REVIEW_POPUP_DATA_DIR: tmp },
+      ['--event', 'pre_tool_use']
+    );
+    assert.equal(res.code, 0);
+    assert.deepEqual(JSON.parse(res.stdout), {});
+    assert.equal(queue.alerts.size, 1);
+    const [alert] = queue.snapshot().alerts;
+    assert.equal(alert.conversationId, 'bg-snake-1');
+  } finally {
+    queue.dispose();
+    httpBundle.closeSseClients();
+    await new Promise((r) => httpBundle.server.close(r));
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+if (process.platform === 'win32') {
+  test('Windows cmd fallback invokes hook-entry.cmd when node is absent from PATH', async () => {
+    const tmp = mkdtempSync(join(tmpdir(), 'agy-rp-win-cmd-'));
+    const settingsStore = new SettingsStore(join(tmp, 'settings.json'));
+    settingsStore.patch({ dwellHighRiskMs: 0, dwellNormalMs: 0 });
+    const queue = new AlertManager({ getSettings: () => settingsStore.value, historyFile: join(tmp, 'history.json') });
+    queue.setActiveConversation('active-win', 'overlay');
+
+    const httpBundle = createReviewServer({ queue, settingsStore, uiDistDir: resolve('dist/ui') });
+    await new Promise((r) => httpBundle.server.listen(0, '127.0.0.1', r));
+    const { port } = httpBundle.server.address();
+    writeFileSync(join(tmp, 'runtime.json'), JSON.stringify({ port, token: httpBundle.hookToken }), 'utf8');
+
+    try {
+      // Strip node from PATH to simulate default Windows Antigravity hook shell.
+      const cleanPath = 'C:\\Windows\\System32;C:\\Windows;C:\\Windows\\System32\\WindowsPowerShell\\v1.0';
+      const cmdRes = await new Promise((resolvePromise, reject) => {
+        const child = spawn(
+          'cmd.exe',
+          ['/c', 'node scripts/review-hook.mjs --event pre_tool_use || scripts\\hook-entry.cmd --event pre_tool_use'],
+          {
+            cwd: resolve('.'),
+            env: {
+              ...process.env,
+              PATH: cleanPath,
+              Path: cleanPath,
+              AGY_REVIEW_POPUP_DATA_DIR: tmp,
+            },
+            stdio: ['pipe', 'pipe', 'pipe'],
+          }
+        );
+        let out = '';
+        child.stdout.on('data', (d) => { out += d.toString('utf8'); });
+        child.on('error', reject);
+        child.on('close', (code) => resolvePromise({ code, stdout: out.trim() }));
+        child.stdin.end(
+          JSON.stringify({
+            conversationId: 'bg-win-nonode',
+            toolCall: { id: 'tc-win', name: 'run_command', args: { CommandLine: 'git push', BypassSandbox: true } },
+          })
+        );
+      });
+      assert.equal(cmdRes.code, 0);
+      assert.deepEqual(JSON.parse(cmdRes.stdout), {});
+      assert.equal(queue.alerts.size, 1);
+      assert.equal(queue.snapshot().alerts[0].conversationId, 'bg-win-nonode');
+    } finally {
+      queue.dispose();
+      httpBundle.closeSseClients();
+      await new Promise((r) => httpBundle.server.close(r));
+      rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+}

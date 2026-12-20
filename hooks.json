@@ -3,11 +3,11 @@
     "enabled": true,
     "PreToolUse": [
       {
-        "matcher": "run_command|write_file|edit_file|mcp_.*|call_mcp_tool",
+        "matcher": ".*",
         "hooks": [
           {
             "type": "command",
-            "command": "node -e \"var f=require('fs'),p=require('path'),o=require('os'),u=require('url'),e=process.env,h='',hit=0;try{h=o.homedir()}catch(x){}for(var d of[e.PLUGIN_ROOT,e.AGY_PLUGIN_ROOT,e.GEMINI_HOME?p.join(e.GEMINI_HOME,'config','plugins','agy-review-popup'):'',h?p.join(h,'.gemini','config','plugins','agy-review-popup'):'',p.join('.agents','plugins','agy-review-popup'),'.']){if(d){var s=p.resolve(d,'scripts','review-hook.mjs');if(f.existsSync(s)&&f.existsSync(p.resolve(d,'plugin.json'))){hit=1;import(u.pathToFileURL(s).href).catch(function(){process.stdout.write('{}\\n')});break;}}}if(hit===0)process.stdout.write('{}\\n')\"",
+            "command": "node scripts/review-hook.mjs --event pre_tool_use || scripts\\hook-entry.cmd --event pre_tool_use",
             "timeout": 5
           }
         ]
@@ -15,11 +15,11 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "run_command|write_file|edit_file|mcp_.*|call_mcp_tool",
+        "matcher": ".*",
         "hooks": [
           {
             "type": "command",
-            "command": "node -e \"var f=require('fs'),p=require('path'),o=require('os'),u=require('url'),e=process.env,h='',hit=0;try{h=o.homedir()}catch(x){}for(var d of[e.PLUGIN_ROOT,e.AGY_PLUGIN_ROOT,e.GEMINI_HOME?p.join(e.GEMINI_HOME,'config','plugins','agy-review-popup'):'',h?p.join(h,'.gemini','config','plugins','agy-review-popup'):'',p.join('.agents','plugins','agy-review-popup'),'.']){if(d){var s=p.resolve(d,'scripts','review-hook.mjs');if(f.existsSync(s)&&f.existsSync(p.resolve(d,'plugin.json'))){hit=1;import(u.pathToFileURL(s).href).catch(function(){process.stdout.write('{}\\n')});break;}}}if(hit===0)process.stdout.write('{}\\n')\"",
+            "command": "node scripts/review-hook.mjs --event post_tool_use || scripts\\hook-entry.cmd --event post_tool_use",
             "timeout": 5
           }
         ]
@@ -28,9 +28,9 @@
     "Stop": [
       {
         "type": "command",
-        "command": "node -e \"var f=require('fs'),p=require('path'),o=require('os'),u=require('url'),e=process.env,h='',hit=0;try{h=o.homedir()}catch(x){}for(var d of[e.PLUGIN_ROOT,e.AGY_PLUGIN_ROOT,e.GEMINI_HOME?p.join(e.GEMINI_HOME,'config','plugins','agy-review-popup'):'',h?p.join(h,'.gemini','config','plugins','agy-review-popup'):'',p.join('.agents','plugins','agy-review-popup'),'.']){if(d){var s=p.resolve(d,'scripts','review-hook.mjs');if(f.existsSync(s)&&f.existsSync(p.resolve(d,'plugin.json'))){hit=1;import(u.pathToFileURL(s).href).catch(function(){process.stdout.write('{}\\n')});break;}}}if(hit===0)process.stdout.write('{}\\n')\"",
-            "timeout": 5
-          }
-        ]
+        "command": "node scripts/review-hook.mjs --event stop || scripts\\hook-entry.cmd --event stop",
+        "timeout": 5
+      }
+    ]
   }
 }
