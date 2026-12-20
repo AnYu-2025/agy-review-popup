@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
@@ -120,7 +120,9 @@ export class OverlayBridge {
     getStatePayload = () => null,
     log = () => {},
     profileDir = resolveAntigravityProfileDir(),
-    intervalMs = 3500,
+    intervalMs = 1000,
+    idleIntervalMs = 8000,
+    paneOnlyIntervalMs = 15000,
     enabled = true,
   }) {
     this.overlayBundlePath = overlayBundlePath;
@@ -130,10 +132,13 @@ export class OverlayBridge {
     this.getStatePayload = getStatePayload;
     this.log = log;
     this.profileDir = profileDir;
-    this.intervalMs = intervalMs;
+    this.fastIntervalMs = intervalMs;
+    this.idleIntervalMs = idleIntervalMs;
+    this.paneOnlyIntervalMs = paneOnlyIntervalMs;
     this.enabled = enabled;
 
     this.sessions = new Map();
+    this.scriptCache = { key: '', source: '' };
     this.timer = null;
     this.busy = false;
     this.stopped = false;
@@ -144,9 +149,30 @@ export class OverlayBridge {
     if (!this.overlayBundlePath || !existsSync(this.overlayBundlePath)) {
       throw new Error('Overlay bundle not found; run npm run build:overlay');
     }
+    const jsStat = statSync(this.overlayBundlePath);
+    const hasCss = Boolean(this.overlayCssPath && existsSync(this.overlayCssPath));
+    const cssMtime = hasCss ? statSync(this.overlayCssPath).mtimeMs : 0;
+    const cacheKey = `${jsStat.mtimeMs}:${jsStat.size}:${cssMtime}`;
+    if (this.scriptCache.key === cacheKey && this.scriptCache.source) {
+      return this.scriptCache.source;
+    }
     const js = readFileSync(this.overlayBundlePath, 'utf8');
-    const css = this.overlayCssPath && existsSync(this.overlayCssPath) ? readFileSync(this.overlayCssPath, 'utf8') : '';
-    return `window.__AGY_REVIEW_POPUP_CSS__ = ${JSON.stringify(css)};\n${js}`;
+    const css = hasCss ? readFileSync(this.overlayCssPath, 'utf8') : '';
+    const source = `window.__AGY_REVIEW_POPUP_CSS__ = ${JSON.stringify(css)};\n${js}`;
+    this.scriptCache = { key: cacheKey, source };
+    return source;
+  }
+
+  getNextPollDelayMs() {
+    if (this.health.state === 'pane_only') return this.paneOnlyIntervalMs;
+    if (this.sessions.size > 0) return this.idleIntervalMs;
+    return this.fastIntervalMs;
+  }
+
+  ensureMounted() {
+    if (!this.enabled || this.stopped || this.busy || this.sessions.size > 0) return false;
+    this.tick();
+    return true;
   }
 
   setEnabled(flag) {
@@ -350,15 +376,26 @@ export class OverlayBridge {
     }
   }
 
-  start() {
-    this.tick();
-    this.timer = setInterval(() => this.tick(), this.intervalMs);
+  scheduleNext() {
+    if (this.stopped) return;
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      Promise.resolve(this.tick()).finally(() => this.scheduleNext());
+    }, this.getNextPollDelayMs());
     this.timer.unref?.();
+  }
+
+  start() {
+    Promise.resolve(this.tick()).finally(() => this.scheduleNext());
   }
 
   async stop() {
     this.stopped = true;
-    clearInterval(this.timer);
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
     await this.teardownSessions();
   }
 }

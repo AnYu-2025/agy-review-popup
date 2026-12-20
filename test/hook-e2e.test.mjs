@@ -266,3 +266,40 @@ if (process.platform === 'win32') {
     }
   });
 }
+
+test('SessionStart hook warms sidecar synchronously with {} and invokes onSessionStart callback', async () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'agy-rp-session-'));
+  const settingsStore = new SettingsStore(join(tmp, 'settings.json'));
+  const queue = new AlertManager({ getSettings: () => settingsStore.value, historyFile: join(tmp, 'history.json') });
+  let mountTriggered = 0;
+
+  const httpBundle = createReviewServer({
+    queue,
+    settingsStore,
+    uiDistDir: resolve('dist/ui'),
+    onSessionStart: () => { mountTriggered++; },
+  });
+  await new Promise((r) => httpBundle.server.listen(0, '127.0.0.1', r));
+  const { port } = httpBundle.server.address();
+  writeFileSync(join(tmp, 'runtime.json'), JSON.stringify({ port, token: httpBundle.hookToken }), 'utf8');
+
+  try {
+    const t0 = Date.now();
+    const res = await runHookProcess(
+      { conversationId: 'conv-start-1' },
+      { AGY_REVIEW_POPUP_DATA_DIR: tmp },
+      ['--event', 'session_start']
+    );
+    const elapsed = Date.now() - t0;
+    assert.equal(res.code, 0);
+    assert.deepEqual(JSON.parse(res.stdout), {});
+    assert.equal(queue.stats.sessionsWarmed, 1);
+    assert.equal(mountTriggered, 1);
+    assert.ok(elapsed < 400, `Expected fast SessionStart hook (<400ms), took ${elapsed}ms`);
+  } finally {
+    queue.dispose();
+    httpBundle.closeSseClients();
+    await new Promise((r) => httpBundle.server.close(r));
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});

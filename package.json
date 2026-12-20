@@ -1,6 +1,6 @@
 {
   "name": "agy-review-popup",
-  "version": "3.0.1",
+  "version": "3.1.0",
   "description": "Codex pure-white cross-conversation & desktop native permission approval notifier and one-click round-trip jumper for Google Antigravity.",
   "type": "module",
   "private": true,

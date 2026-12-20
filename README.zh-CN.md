@@ -4,6 +4,12 @@
 
 [English README](./README.md)
 
+## v3.1.0 核心升级
+
+- **默认右下角弹窗**：应用内 Codex 纯白悬浮层（`offsetX: 20, offsetY: 20`）与 Windows 桌面弹窗默认均停靠右下角，采用向上堆叠布局（`column-reverse`）与 `z-index: 2147483100`（高于桌宠层级，空闲时 `pointer-events: none` 完全穿透不挡点击）。
+- **对话启动同步预热（`SessionStart`）**：新对话开始时立即触发 Sidecar 预热（按需唤醒悬浮层挂载 + 异步预缓存对话标题），钩子瞬间返回 `{}`，不拖累对话启动。
+- **极速低开销优化**：收敛 Go-RE2 安全 `hooks.json` 匹配范围（纯只读内置工具 0 进程开销）；`scripts/hook-entry.cmd` 优先 `<1ms` 直连内置 `Antigravity.exe`；`scripts/review-hook.mjs` 内联只读名单并缩短超时；`OverlayBridge` 增加脚本 mtime 缓存与自适应轮询（未挂载 `1s` / 已挂载 `8s` / 侧栏模式 `15s`）；合并悬浮层双定时器为单一事件驱动监听器。
+
 ## v3.0.0 核心升级
 
 - **Codex 纯白设计**：无论系统深色/浅色主题，始终保持纯白 `#FFFFFF` 卡片、适中 `360px` 宽度、精致细边框、柔和阴影、深炭黑 `#111827` 主按钮与纯白返回胶囊。

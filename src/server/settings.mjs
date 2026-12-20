@@ -6,7 +6,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   language: 'zh-CN',
   crossConversationOnly: true,
   floatingOverlay: true,
-  overlayPosition: Object.freeze({ corner: 'top-right', offsetX: 20, offsetY: 56 }),
+  overlayPosition: Object.freeze({ corner: 'bottom-right', offsetX: 20, offsetY: 20 }),
   desktopNotifications: true,
   desktopCorner: 'bottom-right',
   dwellHighRiskMs: 1200,

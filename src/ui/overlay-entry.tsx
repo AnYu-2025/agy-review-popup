@@ -70,27 +70,16 @@ function navigateToConversation(conversationId: string) {
   }, 180);
 }
 
-const OverlayApp: React.FC<{ subscribe: (cb: (s: HubStatePayload) => void) => () => void }> = ({ subscribe }) => {
+const OverlayApp: React.FC<{
+  subscribe: (cb: (s: HubStatePayload) => void) => () => void;
+  subscribeRoute: (cb: (cid: string) => void) => () => void;
+}> = ({ subscribe, subscribeRoute }) => {
   const [state, setState] = useState<HubStatePayload | null>(null);
   const [collapsed, setCollapsed] = useState(false);
   const [currentConvId, setCurrentConvId] = useState<string>(() => parseActiveConversationFromUrl());
 
   useEffect(() => subscribe((next) => setState(next)), [subscribe]);
-
-  useEffect(() => {
-    const syncRoute = () => {
-      const next = parseActiveConversationFromUrl();
-      setCurrentConvId((prev) => (prev === next ? prev : next));
-    };
-    window.addEventListener('popstate', syncRoute);
-    window.addEventListener('hashchange', syncRoute);
-    const timer = window.setInterval(syncRoute, 350);
-    return () => {
-      window.removeEventListener('popstate', syncRoute);
-      window.removeEventListener('hashchange', syncRoute);
-      window.clearInterval(timer);
-    };
-  }, []);
+  useEffect(() => subscribeRoute((cid) => setCurrentConvId((prev) => (prev === cid ? prev : cid))), [subscribeRoute]);
 
   if (!isValidHubState(state)) return null;
   if (!state.settings.enabled || !state.settings.floatingOverlay) return null;
@@ -100,7 +89,7 @@ const OverlayApp: React.FC<{ subscribe: (cb: (s: HubStatePayload) => void) => ()
   // Layer 3 hard guard:
   // 1. Exclude alerts currently routed to Windows Desktop Toast (zero double popup).
   // 2. NEVER render a floating popup for the conversation currently open in THIS window.
-  // Top-right popup only appears when viewing a DIFFERENT working conversation or an idle/home conversation.
+  // Bottom-right popup only appears when viewing a DIFFERENT working conversation or an idle/home conversation.
   const visibleAlerts = state.queue.alerts.filter((item) => {
     if (item?.deliveryChannel === 'desktop' && !item.simulated) return false;
     const alertCid = normalizeConvId(item?.conversationId);
@@ -119,9 +108,10 @@ const OverlayApp: React.FC<{ subscribe: (cb: (s: HubStatePayload) => void) => ()
 
   const lang = state.settings.language || 'zh-CN';
   const t = STRINGS[lang] || STRINGS['zh-CN'];
-  const corner = state.settings.overlayPosition?.corner || 'top-right';
+  const corner = state.settings.overlayPosition?.corner || 'bottom-right';
   const offsetX = state.settings.overlayPosition?.offsetX ?? 20;
-  const offsetY = state.settings.overlayPosition?.offsetY ?? 56;
+  const offsetY = state.settings.overlayPosition?.offsetY ?? 20;
+  const isBottom = corner.startsWith('bottom');
 
   const posStyle: React.CSSProperties = {
     ...(corner.startsWith('top') ? { top: `${offsetY}px` } : { bottom: `${offsetY}px` }),
@@ -151,7 +141,7 @@ const OverlayApp: React.FC<{ subscribe: (cb: (s: HubStatePayload) => void) => ()
 
   return (
     <div className="rp-overlay-anchor" style={posStyle} data-agi18n-ignore="true">
-      <div className="rp-overlay-shell">
+      <div className={`rp-overlay-shell ${isBottom ? 'rp-overlay-shell-bottom' : ''}`}>
         {visibleReturn && (
           <div className={`rp-return-pill ${visibleReturn.completed ? 'rp-return-pill-ready' : ''}`}>
             <button type="button" className="rp-return-pill-main" onClick={onReturn}>
@@ -218,7 +208,8 @@ function mountOverlay() {
   host.style.position = 'fixed';
   host.style.inset = '0';
   host.style.pointerEvents = 'none';
-  host.style.zIndex = '2147483000';
+  // Above hagemi-pet-host (2147483000) so alert actions stay clickable while pointer-events: none passes idle clicks through.
+  host.style.zIndex = '2147483100';
   document.documentElement.appendChild(host);
 
   const shadow = host.attachShadow({ mode: 'closed' });
@@ -231,27 +222,37 @@ function mountOverlay() {
   shadow.appendChild(mountNode);
 
   let latestState: HubStatePayload | null = null;
+  let currentRoute = parseActiveConversationFromUrl();
   const listeners = new Set<(s: HubStatePayload) => void>();
+  const routeListeners = new Set<(cid: string) => void>();
   const subscribe = (cb: (s: HubStatePayload) => void) => {
     listeners.add(cb);
     if (latestState) cb(latestState);
     return () => { listeners.delete(cb); };
   };
+  const subscribeRoute = (cb: (cid: string) => void) => {
+    routeListeners.add(cb);
+    cb(currentRoute);
+    return () => { routeListeners.delete(cb); };
+  };
 
   let root: Root | null = createRoot(mountNode);
   root.render(
     <ErrorBoundary silentOnError>
-      <OverlayApp subscribe={subscribe} />
+      <OverlayApp subscribe={subscribe} subscribeRoute={subscribeRoute} />
     </ErrorBoundary>
   );
 
-  // Report active conversation ID + window focus/visibility immediately on any state change and every 15s,
-  // so server accurately routes alerts across Scene 1 (source chat), Scene 2 (other chat),
-  // Scene 3 (idle/home chat), and Scene 4 (Desktop / minimized / other OS app).
+  // Single consolidated watcher: reports active conversation ID + window focus/visibility
+  // on DOM events and one lightweight 600ms fallback check (plus 15s heartbeat).
   let lastStateKey: string | null = null;
   let lastHeartbeatAt = 0;
   const reportActive = () => {
     const cid = parseActiveConversationFromUrl();
+    if (cid !== currentRoute) {
+      currentRoute = cid;
+      for (const cb of routeListeners) cb(cid);
+    }
     const focused = typeof document.hasFocus === 'function' ? document.hasFocus() : true;
     const visible = document.visibilityState !== 'hidden';
     const stateKey = `${cid}|${focused ? 1 : 0}|${visible ? 1 : 0}`;
@@ -268,7 +269,7 @@ function mountOverlay() {
   window.addEventListener('popstate', reportActive);
   window.addEventListener('hashchange', reportActive);
   document.addEventListener('visibilitychange', reportActive);
-  const routeTimer = window.setInterval(reportActive, 400);
+  const routeTimer = window.setInterval(reportActive, 600);
 
   window.__AGY_REVIEW_POPUP__ = {
     receive(msg) {

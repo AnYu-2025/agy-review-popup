@@ -1,11 +1,18 @@
 // Official documented ConversationService client (see conversations skill).
 // Resolves human-readable conversation titles cleanly without probing undocumented APIs.
 export class ConversationResolver {
-  constructor({ env = process.env, fetchFn = globalThis.fetch, ttlMs = 15000 } = {}) {
+  constructor({ env = process.env, fetchFn = globalThis.fetch, ttlMs = 60_000, maxEntries = 200 } = {}) {
     this.env = env;
     this.fetchFn = fetchFn;
     this.ttlMs = ttlMs;
+    this.maxEntries = maxEntries;
     this.cache = new Map();
+  }
+
+  warmTitle(conversationId) {
+    const id = String(conversationId || '').trim();
+    if (!id) return;
+    this.resolveTitle(id).catch(() => {});
   }
 
   get address() {
@@ -52,6 +59,10 @@ export class ConversationResolver {
         String(conv?.annotations?.title || '').trim() ||
         String(conv?.state?.summary || '').trim() ||
         `Chat ${this.shortId(id)}`;
+      if (this.cache.size >= this.maxEntries && !this.cache.has(id)) {
+        const oldestKey = this.cache.keys().next().value;
+        if (oldestKey !== undefined) this.cache.delete(oldestKey);
+      }
       this.cache.set(id, { title, at: Date.now() });
       return title;
     } catch {

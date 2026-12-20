@@ -1,5 +1,14 @@
 # Changelog
 
+## 3.1.0 - 2026-12-20
+- **Default Bottom-Right Popup**: Changed default `overlayPosition` to `bottom-right` (`offsetX: 20, offsetY: 20`), added upward stacking (`.rp-overlay-shell-bottom`), and raised host `z-index` to `2147483100` (above `hagemi-pet-host` while preserving `pointer-events: none` passthrough when idle).
+- **Synchronous Conversation-Start Warmup (`SessionStart`)**: Added `SessionStart` hook triggering `overlay.ensureMounted()` and async `ConversationResolver` title pre-caching while emitting `{}` immediately.
+- **Startup Speed & Efficiency Optimizations**:
+  - Replaced `".*"` matchers in `hooks.json` with an explicit Go-RE2 mutating/external tool regex (0 process spawns for read-only built-in tools).
+  - Reordered `scripts/hook-entry.cmd` to check bundled `Antigravity.exe` via `if exist` first (`<1ms`, skipping `where.exe`).
+  - Removed `risk.mjs` import from `scripts/review-hook.mjs`, tightened `readStdin(350)` and fetch timeout to `600ms`.
+  - Added `OverlayBridge` mtime-keyed script caching + adaptive polling (`1s` waiting / `8s` mounted / `15s` pane-only), bounded 200-entry title cache (`60s` TTL), and consolidated overlay route timers into a single event-driven watcher (`600ms` fallback).
+
 ## 3.0.1 - 2026-12-20
 - **Fix Real Antigravity Hook Delivery on Windows Without System Node**: Added `scripts/hook-entry.cmd` (falls back seamlessly to bundled `Antigravity.exe` with `ELECTRON_RUN_AS_NODE=1` in ~14ms, portable Node, or `scripts/review-hook.ps1`) and updated `hooks.json` so hooks fire reliably even when `node` is not in Windows `PATH`.
 - **Fix `runtime.json` Discovery Mismatch**: Exported `resolveRuntimeCandidates()` preferring `sidecar_data/.../runtime.json` over mismatched `PLUGIN_DATA`, while keeping `AGY_REVIEW_POPUP_DATA_DIR` strictly isolated for tests.

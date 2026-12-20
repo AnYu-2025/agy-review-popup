@@ -1,19 +1,51 @@
 #!/usr/bin/env node
-// Non-blocking lifecycle notifier hook for agy-review-popup v3.
+// Ultra-lean non-blocking lifecycle notifier hook for agy-review-popup v3.1.
 // Strict guarantee: NEVER blocks, NEVER opens a duplicate permission dialog,
 // NEVER overrides Antigravity native security prompts or other hooks.
 // Always emits `{}` on stdout so Antigravity handles permissions natively.
 import { existsSync, readFileSync } from 'node:fs';
 import { resolveRuntimeCandidates } from '../src/server/paths.mjs';
-import { isQuickReadOnlyTool } from '../src/server/risk.mjs';
 
 const MAX_STDIN_BYTES = 512 * 1024;
+const READ_ONLY_TOOLS = new Set([
+  'read_file',
+  'view_file',
+  'view_file_outline',
+  'view_code_item',
+  'list_dir',
+  'list_directory',
+  'find_by_name',
+  'grep_search',
+  'code_search',
+  'search_web',
+  'search_marketplace',
+  'list_resources',
+  'read_resource',
+  'list_plugin_accounts',
+  'update_focus',
+  'update_steps',
+  'mcp_agy-fast_fast_batch_search',
+  'mcp_agy-fast_fast_quick_outline',
+  'mcp_agy-fast_fast_read_slices',
+  'mcp_agy-github_github_github_doctor',
+]);
+
+function isQuickReadOnly(toolName, args) {
+  if (!toolName) return true;
+  if (READ_ONLY_TOOLS.has(toolName)) return true;
+  if (toolName === 'mcp_agy-github_github_github_api') {
+    const method = String(args?.method || (args?.graphql ? 'POST' : 'GET')).toUpperCase();
+    if (method === 'GET' || method === 'HEAD') return true;
+    if (args?.graphql && /^\s*query\b/i.test(String(args.graphql))) return true;
+  }
+  return false;
+}
 
 function emitPass() {
   process.stdout.write('{}\n');
 }
 
-async function readStdin(timeoutMs = 800) {
+async function readStdin(timeoutMs = 350) {
   return new Promise((resolve) => {
     const chunks = [];
     let total = 0;
@@ -80,6 +112,7 @@ function readCliEvent(argv = process.argv.slice(2)) {
 
 function normalizeEvent(rawName) {
   const s = String(rawName || '').trim().toLowerCase();
+  if (s === 'sessionstart' || s === 'session_start') return 'session_start';
   if (s === 'pretooluse' || s === 'pre_tool_use') return 'pre_tool_use';
   if (s === 'posttooluse' || s === 'post_tool_use') return 'post_tool_use';
   if (s === 'stop') return 'stop';
@@ -146,12 +179,12 @@ async function main() {
     return;
   }
 
-  // Fast-path (<5ms) skip for purely read-only tool calls.
+  // Fast-path (<2ms) skip for purely read-only tool calls.
   if (event === 'pre_tool_use' || event === 'post_tool_use') {
     const toolCall = payload.toolCall && typeof payload.toolCall === 'object' ? payload.toolCall : {};
     const toolName = String(toolCall.name || '');
     const args = toolCall.args && typeof toolCall.args === 'object' ? toolCall.args : {};
-    if (isQuickReadOnlyTool(toolName, args)) {
+    if (isQuickReadOnly(toolName, args)) {
       emitPass();
       return;
     }
@@ -179,7 +212,7 @@ async function main() {
     return;
   }
 
-  const timeoutMs = Math.max(300, Math.min(2500, Number(process.env.AGY_REVIEW_HOOK_TIMEOUT_MS) || 1200));
+  const timeoutMs = Math.max(200, Math.min(2500, Number(process.env.AGY_REVIEW_HOOK_TIMEOUT_MS) || 600));
 
   try {
     await fetch(`http://127.0.0.1:${port}/api/hook/event`, {

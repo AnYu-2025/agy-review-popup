@@ -4,6 +4,12 @@ Codex pure-white cross-conversation & desktop **native permission approval notif
 
 [中文文档](./README.zh-CN.md)
 
+## What's New in v3.1.0
+
+- **Default Bottom-Right Popup**: Both the Codex pure-white in-app floating overlay (`offsetX: 20, offsetY: 20`) and the Windows desktop toast now default to the bottom-right corner with upward card stacking (`column-reverse`) and `z-index: 2147483100` (above desktop pets while keeping idle click-through via `pointer-events: none`).
+- **Fast Conversation-Start Sync (`SessionStart`)**: Synchronously warms the Sidecar on conversation start (`overlay.ensureMounted()` + async title pre-cache) while emitting `{}` immediately with zero startup drag.
+- **Zero-Overhead Read-Only Filtering & Lean Hooks**: Tightened Go-RE2 `hooks.json` matchers so pure read-only tools spawn 0 processes, prioritized `<1ms` `if exist` check for bundled `Antigravity.exe` in `scripts/hook-entry.cmd`, inlined read-only checks inside `scripts/review-hook.mjs`, added `OverlayBridge` script caching + adaptive polling (`1s` waiting -> `8s` mounted -> `15s` pane-only), and consolidated overlay route timers into a single event-driven watcher.
+
 ## What's New in v3.0.0
 
 - **Codex Pure-White Design**: Always pure `#FFFFFF` surface, moderate `360px` width, subtle hairline border, layered soft shadow, dark charcoal `#111827` primary CTA, and pure-white return capsule — independent of OS dark/light mode.

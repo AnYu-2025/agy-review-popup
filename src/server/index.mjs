@@ -162,6 +162,9 @@ export async function startSidecar({ env = process.env } = {}) {
       syncDesktopToast();
       overlay.broadcast({ type: 'state', payload: httpBundle.buildPayload() });
     },
+    onSessionStart: () => {
+      overlay.ensureMounted();
+    },
     onNavigate: (conversationId) => overlay.navigate(conversationId),
   });
 

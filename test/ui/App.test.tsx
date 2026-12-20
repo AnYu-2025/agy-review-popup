@@ -7,7 +7,7 @@ import type { HubStatePayload } from '../../src/shared/types';
 function makeState(): HubStatePayload {
   const now = Date.now();
   return {
-    version: '3.0.0',
+    version: '3.1.0',
     serverTime: now,
     overlay: { state: 'mounted', windows: 1, message: '' },
     settings: {
@@ -15,7 +15,7 @@ function makeState(): HubStatePayload {
       language: 'zh-CN',
       crossConversationOnly: true,
       floatingOverlay: true,
-      overlayPosition: { corner: 'top-right', offsetX: 20, offsetY: 56 },
+      overlayPosition: { corner: 'bottom-right', offsetX: 20, offsetY: 20 },
       desktopNotifications: true,
       desktopCorner: 'bottom-right',
       dwellHighRiskMs: 1200,
@@ -77,6 +77,7 @@ function makeState(): HubStatePayload {
       ],
       stats: {
         totalEvents: 4,
+        sessionsWarmed: 1,
         autoSkippedReadOnly: 1,
         sameChatSkipped: 0,
         autoCompletedBeforeAlert: 1,

@@ -53,6 +53,7 @@ export interface HistoryEntry {
 
 export interface AlertStats {
   totalEvents: number;
+  sessionsWarmed?: number;
   autoSkippedReadOnly: number;
   sameChatSkipped: number;
   autoCompletedBeforeAlert: number;

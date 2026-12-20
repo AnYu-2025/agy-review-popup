@@ -27,6 +27,7 @@ export class AlertManager {
     this.returnTarget = null; // { conversationId, conversationTitle, jumpedToConversationId, jumpedToTitle, jumpedAt, completed }
     this.stats = {
       totalEvents: 0,
+      sessionsWarmed: 0,
       autoSkippedReadOnly: 0,
       sameChatSkipped: 0,
       autoCompletedBeforeAlert: 0,
@@ -501,6 +502,16 @@ export class AlertManager {
 
     if (changed) this.emitChange();
     return { ok: true };
+  }
+
+  onSessionStart(rawPayload = {}) {
+    this.stats.totalEvents++;
+    this.stats.sessionsWarmed++;
+    const conversationId = String(rawPayload.conversationId || '').trim();
+    if (conversationId) {
+      Promise.resolve(this.resolveTitle(conversationId)).catch(() => {});
+    }
+    return { ok: true, warmed: true };
   }
 
   onStop(rawPayload = {}) {

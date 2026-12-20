@@ -26,6 +26,8 @@ try {
 $evRaw = if ($payload.hookEventName) { [string]$payload.hookEventName } elseif ($payload.hook_event_name) { [string]$payload.hook_event_name } else { $cliEvent }
 $evKey = $evRaw.Trim().ToLowerInvariant()
 $event = switch ($evKey) {
+  'sessionstart' { 'session_start' }
+  'session_start' { 'session_start' }
   'pretooluse' { 'pre_tool_use' }
   'pre_tool_use' { 'pre_tool_use' }
   'posttooluse' { 'post_tool_use' }

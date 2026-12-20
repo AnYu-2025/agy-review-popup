@@ -1,8 +1,11 @@
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { AlertManager } from '../src/server/queue.mjs';
 import { DEFAULT_SETTINGS } from '../src/server/settings.mjs';
-import { APP_DOCUMENT, isAntigravityAppTarget } from '../src/server/cdp-overlay.mjs';
+import { APP_DOCUMENT, OverlayBridge, isAntigravityAppTarget } from '../src/server/cdp-overlay.mjs';
 
 test('skips same-conversation events when crossConversationOnly is enabled and refreshes heartbeat', async () => {
   let fakeNow = 100_000;
@@ -265,4 +268,60 @@ test('CDP target filter matches versioned main.js and loopback targets only', ()
     ),
     false
   );
+});
+
+test('defaults both in-app overlay and desktop toast to bottom-right', () => {
+  assert.deepEqual(DEFAULT_SETTINGS.overlayPosition, { corner: 'bottom-right', offsetX: 20, offsetY: 20 });
+  assert.equal(DEFAULT_SETTINGS.desktopCorner, 'bottom-right');
+});
+
+test('onSessionStart warms conversation title asynchronously and tracks sessionsWarmed', async () => {
+  const warmed = [];
+  const mgr = new AlertManager({
+    getSettings: () => DEFAULT_SETTINGS,
+    resolveTitle: async (id) => {
+      warmed.push(id);
+      return `Warm(${id})`;
+    },
+  });
+  const res = mgr.onSessionStart({ conversationId: 'conv-warm-1' });
+  assert.equal(res.ok, true);
+  assert.equal(res.warmed, true);
+  assert.equal(mgr.stats.sessionsWarmed, 1);
+  assert.equal(mgr.stats.totalEvents, 1);
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(warmed, ['conv-warm-1']);
+  mgr.dispose();
+});
+
+test('OverlayBridge uses adaptive polling intervals and caches overlay script across unchanged mtimes', () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'agy-rp-cache-'));
+  const jsPath = join(tmp, 'overlay.js');
+  const cssPath = join(tmp, 'overlay.css');
+  writeFileSync(jsPath, 'console.log("v1");', 'utf8');
+  writeFileSync(cssPath, ':host{color:#000}', 'utf8');
+  try {
+    const bridge = new OverlayBridge({
+      overlayBundlePath: jsPath,
+      overlayCssPath: cssPath,
+      intervalMs: 1000,
+      idleIntervalMs: 8000,
+      paneOnlyIntervalMs: 15000,
+    });
+
+    assert.equal(bridge.getNextPollDelayMs(), 1000);
+    bridge.health = { state: 'pane_only', windows: 0, message: '' };
+    assert.equal(bridge.getNextPollDelayMs(), 15000);
+    bridge.health = { state: 'mounted', windows: 1, message: '' };
+    bridge.sessions.set('ws://mock', {});
+    assert.equal(bridge.getNextPollDelayMs(), 8000);
+
+    const s1 = bridge.loadOverlayScript();
+    const s2 = bridge.loadOverlayScript();
+    assert.equal(s1, s2);
+    assert.ok(s1.includes('console.log("v1");'));
+    assert.ok(s1.includes(':host{color:#000}'));
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
 });

@@ -65,6 +65,7 @@ export function createReviewServer({
   getOverlayHealth = () => ({ state: 'pane_only', windows: 0, message: '' }),
   getDesktopHealth = () => ({ supported: false, active: false, circuitOpen: false }),
   onSettingsChanged = () => {},
+  onSessionStart = () => {},
   onNavigate = () => false,
   preloadPath = '',
   version = '3.0.0',
@@ -140,7 +141,10 @@ export function createReviewServer({
         const event = String(body.event || '');
         const payload = body.payload && typeof body.payload === 'object' ? body.payload : {};
         let result = { ok: true };
-        if (event === 'pre_tool_use') {
+        if (event === 'session_start') {
+          result = queue.onSessionStart(payload);
+          try { onSessionStart(payload); } catch {}
+        } else if (event === 'pre_tool_use') {
           result = await queue.onPreToolUse(payload);
         } else if (event === 'post_tool_use') {
           result = queue.onPostToolUse(payload);

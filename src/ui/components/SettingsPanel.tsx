@@ -103,7 +103,7 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
           <label className="rp-field-label">{t.settingCorner}</label>
           <select
             className="rp-select"
-            value={settings.overlayPosition?.corner || 'top-right'}
+            value={settings.overlayPosition?.corner || 'bottom-right'}
             onChange={(e) =>
               onPatch({
                 overlayPosition: {
