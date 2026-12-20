@@ -4,6 +4,25 @@ Codex pure-white cross-conversation & desktop **native permission approval notif
 
 [中文文档](./README.zh-CN.md)
 
+## Preview
+
+> All screenshots below are rendered using synthetic demo data (`Demo`) — no real local conversations, paths, ports, or tokens are included.
+
+### 1. Cross-Conversation Bottom-Right Floating Toast & Return Pill
+When another background chat pauses waiting on Antigravity's native prompt, a pure-white Codex toast stacks upward from the bottom-right corner alongside the one-click return pill and the `⚙` permissions shortcut.
+
+![Cross-Conversation Floating Toast](./docs/images/preview-overlay.png)
+
+### 2. Windows Desktop Topmost Pure-White Toast
+When Antigravity is minimized or another app is focused, a non-focus-stealing topmost pure-white toast notifies you on the desktop with one-click window restore and navigation.
+
+![Windows Desktop Pure-White Toast](./docs/images/preview-desktop-toast.png)
+
+### 3. Per-Conversation Plugin Permissions Page
+Open the standalone pure-white control page (without occupying the side status bar) to toggle **"Always Allow in This Chat"** ON/OFF for installed MCP plugins and built-in tool groups. Critical operations, sensitive files, and `BypassSandbox=true` always stay native.
+
+![Per-Conversation Plugin Permissions Page](./docs/images/preview-permissions.png)
+
 ## What's New in v3.2.0
 
 - **Fixes Instant-Disappear Popups**: Raised default routine-tool debounce (`dwellNormalMs`) from `2500ms` to `8000ms` (with automatic `schemaVersion: 2` migration) so fast sandboxed commands finish silently instead of flashing, added a `60s` `completedToolCalls` tombstone map + `lastStopByConv` guard against async `PreToolUse`/`PostToolUse` races, and tightened nameless `PostToolUse` fallback matching.

@@ -4,6 +4,25 @@
 
 [English README](./README.md)
 
+## 效果预览
+
+> 以下效果图均基于 **100% 虚构演示数据（Demo）** 渲染，不包含任何本机真实对话内容、用户名、路径、端口或令牌。
+
+### 1. 跨对话右下角纯白悬浮提醒 + 一键返回胶囊
+当其他后台对话触发 Antigravity 原生权限确认时，当前窗口右下角向上堆叠弹出 Codex 纯白卡片，并附带 **`⚙` 权限页快捷入口** 与 **一键返回原对话胶囊**（处于原对话前台时自动静默不打扰）。
+
+![跨对话右下角纯白悬浮提醒](./docs/images/preview-overlay.png)
+
+### 2. 桌面 / 其他应用置顶纯白弹窗
+当 Antigravity 最小化或不在前台时，桌面右下角弹出不抢焦点的纯白置顶提醒，点击即可唤醒窗口并直达等待确认的对话。
+
+![桌面置顶纯白弹窗](./docs/images/preview-desktop-toast.png)
+
+### 3. 本对话插件权限独立开关页
+保持纯后台运行不占侧边栏（`has_web_ui: false`），随时可通过悬浮栏 `⚙` 按钮或 `scripts/open-permissions.cmd` 打开独立纯白页面，为当前对话单独开关已安装 MCP 插件与内置高频工具组的“本对话一直允许”权限；极高危命令、敏感文件与 `BypassSandbox=true` 始终保持原生确认。
+
+![本对话插件权限独立开关页](./docs/images/preview-permissions.png)
+
 ## v3.2.0 核心升级
 
 - **根治“弹窗还没点就瞬间消失”**：将常规沙盒工具防误报延迟 `dwellNormalMs` 默认从 `2500ms` 提升至 `8000ms`（自动平滑迁移旧版配置），消除 3–7s 常规沙盒命令闪现即消；新增 `60s` `completedToolCalls` 墓碑表与 `lastStopByConv` 守卫，彻底杜绝异步 `PreToolUse`/`PostToolUse` 竞态产生的幽灵弹窗；收紧无 `toolCallId` 的 `PostToolUse` 兜底匹配避免误清其他提醒。
