@@ -299,6 +299,7 @@ export function createReviewServer({
       res.writeHead(200, {
         'Content-Type': MIME[ext] || 'application/octet-stream',
         'Cache-Control': ext === '.html' ? 'no-store' : 'public, max-age=3600',
+        'Access-Control-Allow-Origin': '*',
       });
       res.end(raw);
     } catch (err) {

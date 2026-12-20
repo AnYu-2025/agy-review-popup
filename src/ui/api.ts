@@ -45,14 +45,35 @@ export function subscribeState(
   let closed = false;
   let es: EventSource | null = null;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
-  let retryDelay = 1000;
+  let pollTimer: ReturnType<typeof setInterval> | null = null;
+  let retryDelay = 1500;
+  let sseHealthy = false;
+
+  const startPollingFallback = () => {
+    if (pollTimer || closed) return;
+    pollTimer = setInterval(() => {
+      if (closed || sseHealthy) return;
+      fetchState()
+        .then((data) => {
+          onConnection(true);
+          onState(data);
+        })
+        .catch(() => onConnection(false));
+    }, 1500);
+  };
 
   const connect = () => {
     if (closed) return;
-    es = new EventSource(withToken('/api/events'));
+    try {
+      es = new EventSource(withToken('/api/events'));
+    } catch {
+      startPollingFallback();
+      return;
+    }
     es.addEventListener('state', (evt) => {
+      sseHealthy = true;
       onConnection(true);
-      retryDelay = 1000;
+      retryDelay = 1500;
       try {
         const parsed = JSON.parse((evt as MessageEvent).data);
         if (isValidHubState(parsed)) onState(parsed);
@@ -61,11 +82,12 @@ export function subscribeState(
       }
     });
     es.onerror = () => {
-      onConnection(false);
+      sseHealthy = false;
       es?.close();
+      startPollingFallback();
       if (!closed) {
         retryTimer = setTimeout(connect, retryDelay);
-        retryDelay = Math.min(8000, retryDelay * 1.5);
+        retryDelay = Math.min(10000, retryDelay * 1.5);
       }
     };
   };
@@ -74,6 +96,7 @@ export function subscribeState(
   return () => {
     closed = true;
     if (retryTimer) clearTimeout(retryTimer);
+    if (pollTimer) clearInterval(pollTimer);
     es?.close();
   };
 }

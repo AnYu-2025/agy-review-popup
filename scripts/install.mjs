@@ -47,6 +47,10 @@ if (cmd === 'install') {
     process.exit(1);
   }
   mkdirSync(TARGET, { recursive: true });
+  const targetDist = join(TARGET, 'dist');
+  if (existsSync(targetDist)) {
+    rmSync(targetDist, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
   for (const rel of PAYLOAD) {
     const src = join(ROOT, rel);
     const dst = join(TARGET, rel);
