@@ -1,8 +1,8 @@
 {
   "name": "agy-review-popup",
   "displayName": "Review Popup",
-  "version": "2.1.0",
-  "description": "Cross-conversation native permission approval notifier and one-click round-trip jumper for Antigravity: never opens a duplicate review dialog, notifies you when a background conversation waits on Antigravity's native prompt, and lets you jump there and bounce back in one click.",
+  "version": "3.0.0",
+  "description": "Codex pure-white cross-conversation & desktop native permission approval notifier for Antigravity: zero popup on source chat, pure-white floating toast on other/idle chats, and topmost desktop toast when Antigravity is minimized or unfocused.",
   "logo": "assets/logo.svg",
   "author": {
     "name": "AnYu-2025",

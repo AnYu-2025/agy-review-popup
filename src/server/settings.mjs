@@ -7,6 +7,8 @@ export const DEFAULT_SETTINGS = Object.freeze({
   crossConversationOnly: true,
   floatingOverlay: true,
   overlayPosition: Object.freeze({ corner: 'top-right', offsetX: 20, offsetY: 56 }),
+  desktopNotifications: true,
+  desktopCorner: 'bottom-right',
   dwellHighRiskMs: 1200,
   dwellNormalMs: 2500,
   notifyNormalTools: true,
@@ -27,6 +29,9 @@ export function sanitizeSettings(raw = {}, base = DEFAULT_SETTINGS) {
   const corner = ['top-right', 'top-left', 'bottom-right', 'bottom-left'].includes(pos.corner)
     ? pos.corner
     : base.overlayPosition.corner;
+  const desktopCorner = ['bottom-right', 'top-right', 'bottom-left', 'top-left'].includes(raw?.desktopCorner)
+    ? raw.desktopCorner
+    : base.desktopCorner;
   return {
     enabled: typeof raw?.enabled === 'boolean' ? raw.enabled : base.enabled,
     language: raw?.language === 'en' || raw?.language === 'zh-CN' ? raw.language : base.language,
@@ -38,6 +43,9 @@ export function sanitizeSettings(raw = {}, base = DEFAULT_SETTINGS) {
       offsetX: clampInt(pos.offsetX, 8, 240, base.overlayPosition.offsetX),
       offsetY: clampInt(pos.offsetY, 8, 240, base.overlayPosition.offsetY),
     },
+    desktopNotifications:
+      typeof raw?.desktopNotifications === 'boolean' ? raw.desktopNotifications : base.desktopNotifications,
+    desktopCorner,
     dwellHighRiskMs: clampInt(raw?.dwellHighRiskMs, 0, 5000, base.dwellHighRiskMs),
     dwellNormalMs: clampInt(raw?.dwellNormalMs, 300, 10000, base.dwellNormalMs),
     notifyNormalTools: typeof raw?.notifyNormalTools === 'boolean' ? raw.notifyNormalTools : base.notifyNormalTools,

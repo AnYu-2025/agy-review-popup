@@ -4,6 +4,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { OverlayBridge } from './cdp-overlay.mjs';
 import { ConversationResolver } from './conversations.mjs';
+import { DesktopNotifier } from './desktop-notifier.mjs';
 import { createReviewServer } from './http-server.mjs';
 import { resolvePluginPaths } from './paths.mjs';
 import { AlertManager } from './queue.mjs';
@@ -15,9 +16,9 @@ const PLUGIN_ROOT = resolve(__dirname, '..', '..');
 function readPluginVersion() {
   try {
     const manifest = JSON.parse(readFileSync(join(PLUGIN_ROOT, 'plugin.json'), 'utf8'));
-    return String(manifest.version || '2.0.0');
+    return String(manifest.version || '3.0.0');
   } catch {
-    return '2.0.0';
+    return '3.0.0';
   }
 }
 
@@ -43,12 +44,55 @@ export async function startSidecar({ env = process.env } = {}) {
 
   let httpBundle = null;
   let overlay = null;
+  let desktopNotifier = null;
+
+  function syncDesktopToast() {
+    if (!desktopNotifier) return;
+    const settings = settingsStore.value;
+    if (!settings.enabled || !settings.desktopNotifications) {
+      desktopNotifier.closeAll();
+      return;
+    }
+    const desktopAlerts = [...queue.alerts.values()]
+      .map((a) => a.item)
+      .filter((item) => item.deliveryChannel === 'desktop');
+    if (desktopAlerts.length === 0) {
+      desktopNotifier.closeAll();
+      return;
+    }
+    desktopNotifier.show(desktopAlerts[0], {
+      extraCount: desktopAlerts.length - 1,
+      corner: settings.desktopCorner,
+      language: settings.language,
+      ttlSec: settings.alertTtlSec,
+    });
+  }
+
+  desktopNotifier = new DesktopNotifier({
+    toastScriptPath: join(PLUGIN_ROOT, 'scripts', 'desktop-toast.ps1'),
+    foregroundScriptPath: join(PLUGIN_ROOT, 'scripts', 'win-foreground.ps1'),
+    log,
+    onAction: ({ action, id, conversationId }) => {
+      if (action === 'jump' && conversationId) {
+        queue
+          .prepareJump(conversationId, { fromConversationId: queue.activeConversation.id })
+          .then((res) => {
+            if (res.ok) overlay?.navigate(res.targetConversationId);
+          })
+          .catch(() => {});
+      } else if (action === 'dismiss' && id) {
+        queue.dismiss(id);
+      }
+    },
+  });
 
   const queue = new AlertManager({
     getSettings: () => settingsStore.value,
     resolveTitle: (id) => resolver.resolveTitle(id),
+    probeOsForeground: () => desktopNotifier.isAntigravityForeground(),
     historyFile: paths.historyFile,
     onChange: () => {
+      syncDesktopToast();
       if (!httpBundle) return;
       httpBundle.broadcastSse();
       if (overlay) {
@@ -70,8 +114,11 @@ export async function startSidecar({ env = process.env } = {}) {
     },
     onMessage: (msg, session) => {
       if (!msg || typeof msg !== 'object') return;
-      if (msg.type === 'active_conversation') {
-        queue.setActiveConversation(msg.conversationId || '', 'overlay', session?.url || 'overlay');
+      if (msg.type === 'active_conversation' || msg.type === 'window_state') {
+        queue.setActiveConversation(msg.conversationId || '', 'overlay', session?.url || 'overlay', {
+          focused: msg.focused !== false,
+          visible: msg.visible !== false,
+        });
       } else if (msg.type === 'jump') {
         queue
           .prepareJump(String(msg.conversationId || ''), {
@@ -91,6 +138,7 @@ export async function startSidecar({ env = process.env } = {}) {
       } else if (msg.type === 'settings') {
         const updated = settingsStore.patch(msg.patch || {});
         overlay.setEnabled(updated.floatingOverlay);
+        syncDesktopToast();
         if (httpBundle) {
           httpBundle.broadcastSse();
           overlay.broadcast({ type: 'state', payload: httpBundle.buildPayload() });
@@ -108,8 +156,10 @@ export async function startSidecar({ env = process.env } = {}) {
     preloadPath,
     version,
     getOverlayHealth: () => overlay.health,
+    getDesktopHealth: () => desktopNotifier.getHealth(),
     onSettingsChanged: (updated) => {
       overlay.setEnabled(updated.floatingOverlay);
+      syncDesktopToast();
       overlay.broadcast({ type: 'state', payload: httpBundle.buildPayload() });
     },
     onNavigate: (conversationId) => overlay.navigate(conversationId),
@@ -143,6 +193,7 @@ export async function startSidecar({ env = process.env } = {}) {
       rmSync(paths.runtimeFile, { force: true });
     } catch {}
     queue.dispose();
+    desktopNotifier?.closeAll();
     httpBundle.closeSseClients();
     await overlay.stop().catch(() => {});
     await new Promise((res) => httpBundle.server.close(() => res()));
@@ -165,5 +216,5 @@ export async function startSidecar({ env = process.env } = {}) {
   }, 5000);
   orphanTimer.unref?.();
 
-  return { port: actualPort, hookToken, queue, settingsStore, overlay, httpBundle, shutdown };
+  return { port: actualPort, hookToken, queue, settingsStore, overlay, desktopNotifier, httpBundle, shutdown };
 }

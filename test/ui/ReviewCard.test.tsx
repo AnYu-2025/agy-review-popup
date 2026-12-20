@@ -44,7 +44,7 @@ describe('ReviewCard (v2 Native Alert Card)', () => {
     expect(screen.getByText(/BypassSandbox/)).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '允许本次' })).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: '前往原对话点原生确认 →' }));
+    fireEvent.click(screen.getByRole('button', { name: '前往原对话确认 →' }));
     await waitFor(() => expect(onJump).toHaveBeenCalledWith('conv-bg-1234'));
 
     fireEvent.click(screen.getByRole('button', { name: '忽略' }));

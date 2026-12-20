@@ -27,6 +27,7 @@ export interface ApprovalAlert {
   lastUserInput: string;
   args: Record<string, unknown>;
   risk: RiskInfo;
+  deliveryChannel?: 'overlay' | 'desktop';
   simulated?: boolean;
 }
 
@@ -65,6 +66,7 @@ export interface AlertStats {
 export interface QueueSnapshot {
   activeConversationId: string;
   activeConversationSource: string;
+  appFocused?: boolean;
   alerts: ApprovalAlert[];
   returnTarget: ReturnTarget | null;
   history: HistoryEntry[];
@@ -83,6 +85,8 @@ export interface PluginSettings {
   crossConversationOnly: boolean;
   floatingOverlay: boolean;
   overlayPosition: OverlayPosition;
+  desktopNotifications: boolean;
+  desktopCorner: CornerPosition;
   dwellHighRiskMs: number;
   dwellNormalMs: number;
   notifyNormalTools: boolean;
@@ -98,11 +102,20 @@ export interface OverlayHealth {
   message: string;
 }
 
+export interface DesktopHealth {
+  supported: boolean;
+  active: boolean;
+  activeAlertId?: string;
+  circuitOpen: boolean;
+  consecutiveFailures?: number;
+}
+
 export interface HubStatePayload {
   version: string;
   queue: QueueSnapshot;
   settings: PluginSettings;
   overlay: OverlayHealth;
+  desktop?: DesktopHealth;
   serverTime: number;
 }
 

@@ -1,5 +1,14 @@
 # Changelog
 
+## 3.0.0 - 2026-12-20
+- **Codex Pure-White Redesign**: Updated both in-app floating overlay (`360px`, pure `#FFFFFF` surface, `#111827` primary CTA, pure-white return capsule) and native Windows desktop toast to a crisp, OS-theme-independent Codex pure-white aesthetic.
+- **4-Scene Context-Aware Routing**:
+  - Scene 1 (focused on source chat): silent (native prompt only).
+  - Scene 2 (focused on another working chat): pure-white in-app top-right floating toast + return pill.
+  - Scene 3 (focused on idle/home/new chat): pure-white in-app top-right floating toast.
+  - Scene 4 (Desktop / minimized / another OS app): pure-white Windows WPF topmost desktop toast (`scripts/desktop-toast.ps1`, `ShowActivated=False`, zero focus steal) with one-click window restore & jump.
+- **OS Foreground Probe & Crash Insurance**: Added `scripts/win-foreground.ps1` so clicking inside built-in Browser/Sidecar iframes does not trigger false desktop toasts, plus `src/server/desktop-notifier.mjs` with single-instance guarantee, Base64 UTF-8 payload transport, parent-PID watchdog, and 3-failure / 5-minute circuit breaker.
+
 ## 2.1.0 - 2026-12-20
 - **Triple-Layer Same-Conversation Exclusion**: Added per-window `activeWindows` tracking on the server, fail-quiet guard when no window has heartbeated yet, and a strict client-side URL filter in `OverlayApp` so the active working conversation NEVER receives an extra top-right popup (top-right notifications only appear in other working conversations or idle/new chats).
 - **Idle Chat Heartbeat & CDP Binding Order Fix**: Fixed `reportActive` to send heartbeats on idle/home pages (`conversationId: ''`) every 15s and registered `Runtime.addBinding` before `Page.createIsolatedWorld` so initial messages never drop.

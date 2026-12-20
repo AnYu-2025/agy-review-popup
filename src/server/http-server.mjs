@@ -63,10 +63,11 @@ export function createReviewServer({
   sidecarUiToken = '',
   hookToken = crypto.randomBytes(24).toString('hex'),
   getOverlayHealth = () => ({ state: 'pane_only', windows: 0, message: '' }),
+  getDesktopHealth = () => ({ supported: false, active: false, circuitOpen: false }),
   onSettingsChanged = () => {},
   onNavigate = () => false,
   preloadPath = '',
-  version = '2.0.0',
+  version = '3.0.0',
 }) {
   const sseClients = new Set();
 
@@ -76,6 +77,7 @@ export function createReviewServer({
       queue: queue.snapshot(),
       settings: settingsStore.value,
       overlay: getOverlayHealth(),
+      desktop: getDesktopHealth(),
       serverTime: Date.now(),
     };
   }
@@ -112,15 +114,17 @@ export function createReviewServer({
         return sendJson(res, 200, {
           ok: true,
           version,
-          mode: 'native-notify-v2',
+          mode: 'native-notify-v3',
           pid: process.pid,
           alertCount: queue.alerts.size,
           trackedCount: queue.tracked.size,
           hasReturnTarget: Boolean(queue.returnTarget),
           hasFreshActiveWindow: queue.hasFreshActiveWindow(),
+          appFocused: queue.isAnyWindowFocused(),
           activeWindowCount: queue.activeWindows.size,
           sameChatSkipped: queue.stats.sameChatSkipped,
           overlay: getOverlayHealth(),
+          desktop: getDesktopHealth(),
           sseClients: sseClients.size,
         });
       }
@@ -225,7 +229,10 @@ export function createReviewServer({
 
         if (pathname === '/api/active-conversation' && req.method === 'POST') {
           const body = await readJsonBody(req);
-          queue.setActiveConversation(body.conversationId || '', body.source || 'ui');
+          queue.setActiveConversation(body.conversationId || '', body.source || 'ui', 'ui', {
+            focused: body.focused !== false,
+            visible: body.visible !== false,
+          });
           return sendJson(res, 200, { ok: true });
         }
 

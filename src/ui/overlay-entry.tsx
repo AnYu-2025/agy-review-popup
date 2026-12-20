@@ -97,9 +97,12 @@ const OverlayApp: React.FC<{ subscribe: (cb: (s: HubStatePayload) => void) => ()
 
   const normCurrent = normalizeConvId(currentConvId);
 
-  // Layer 3 hard guard: NEVER render a floating popup for the conversation currently open in THIS window.
+  // Layer 3 hard guard:
+  // 1. Exclude alerts currently routed to Windows Desktop Toast (zero double popup).
+  // 2. NEVER render a floating popup for the conversation currently open in THIS window.
   // Top-right popup only appears when viewing a DIFFERENT working conversation or an idle/home conversation.
   const visibleAlerts = state.queue.alerts.filter((item) => {
+    if (item?.deliveryChannel === 'desktop' && !item.simulated) return false;
     const alertCid = normalizeConvId(item?.conversationId);
     if (!alertCid) return false;
     if (normCurrent && alertCid === normCurrent && !item.simulated) return false;
@@ -178,8 +181,7 @@ const OverlayApp: React.FC<{ subscribe: (cb: (s: HubStatePayload) => void) => ()
                 <span>🔔 {t.overlayBadge(visibleAlerts.length)}</span>
                 <button
                   type="button"
-                  className="rp-btn rp-btn-ghost rp-btn-xs"
-                  style={{ color: '#cbd5e1' }}
+                  className="rp-btn rp-btn-xs rp-overlay-bar-collapse"
                   onClick={() => setCollapsed(true)}
                 >
                   {t.collapse}
@@ -243,20 +245,26 @@ function mountOverlay() {
     </ErrorBoundary>
   );
 
-  // Report active conversation ID (including '' for idle/home pages) immediately and every 15s,
-  // plus on SPA navigation events, so server always knows which chat(s) are currently visible.
-  let lastConv: string | null = null;
+  // Report active conversation ID + window focus/visibility immediately on any state change and every 15s,
+  // so server accurately routes alerts across Scene 1 (source chat), Scene 2 (other chat),
+  // Scene 3 (idle/home chat), and Scene 4 (Desktop / minimized / other OS app).
+  let lastStateKey: string | null = null;
   let lastHeartbeatAt = 0;
   const reportActive = () => {
     const cid = parseActiveConversationFromUrl();
+    const focused = typeof document.hasFocus === 'function' ? document.hasFocus() : true;
+    const visible = document.visibilityState !== 'hidden';
+    const stateKey = `${cid}|${focused ? 1 : 0}|${visible ? 1 : 0}`;
     const now = Date.now();
-    if (cid !== lastConv || now - lastHeartbeatAt >= 15_000) {
-      lastConv = cid;
+    if (stateKey !== lastStateKey || now - lastHeartbeatAt >= 15_000) {
+      lastStateKey = stateKey;
       lastHeartbeatAt = now;
-      sendToSidecar({ type: 'active_conversation', conversationId: cid });
+      sendToSidecar({ type: 'active_conversation', conversationId: cid, focused, visible });
     }
   };
 
+  window.addEventListener('focus', reportActive);
+  window.addEventListener('blur', reportActive);
   window.addEventListener('popstate', reportActive);
   window.addEventListener('hashchange', reportActive);
   document.addEventListener('visibilitychange', reportActive);
@@ -273,6 +281,8 @@ function mountOverlay() {
     },
     dispose() {
       window.clearInterval(routeTimer);
+      window.removeEventListener('focus', reportActive);
+      window.removeEventListener('blur', reportActive);
       window.removeEventListener('popstate', reportActive);
       window.removeEventListener('hashchange', reportActive);
       document.removeEventListener('visibilitychange', reportActive);

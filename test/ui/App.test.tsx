@@ -7,7 +7,7 @@ import type { HubStatePayload } from '../../src/shared/types';
 function makeState(): HubStatePayload {
   const now = Date.now();
   return {
-    version: '2.0.0',
+    version: '3.0.0',
     serverTime: now,
     overlay: { state: 'mounted', windows: 1, message: '' },
     settings: {
@@ -16,8 +16,10 @@ function makeState(): HubStatePayload {
       crossConversationOnly: true,
       floatingOverlay: true,
       overlayPosition: { corner: 'top-right', offsetX: 20, offsetY: 56 },
-      dwellHighRiskMs: 800,
-      dwellNormalMs: 2200,
+      desktopNotifications: true,
+      desktopCorner: 'bottom-right',
+      dwellHighRiskMs: 1200,
+      dwellNormalMs: 2500,
       notifyNormalTools: true,
       alertTtlSec: 300,
       autoReturnPill: true,
@@ -103,7 +105,7 @@ describe('App (v2 Native Notifier)', () => {
     fireEvent.click(screen.getByRole('button', { name: /原对话已处理，返回：Origin Coding Chat/ }));
     expect(onReturn).toHaveBeenCalledTimes(1);
 
-    fireEvent.click(screen.getByRole('button', { name: '前往原对话点原生确认 →' }));
+    fireEvent.click(screen.getByRole('button', { name: '前往原对话确认 →' }));
     expect(onJump).toHaveBeenCalledWith('conv-other');
 
     fireEvent.click(screen.getByRole('tab', { name: '提醒记录' }));

@@ -54,6 +54,18 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
 
         <label className="rp-toggle-row">
           <div>
+            <div>{t.settingDesktop}</div>
+            <div className="rp-help-text">{t.settingDesktopDesc}</div>
+          </div>
+          <input
+            type="checkbox"
+            checked={settings.desktopNotifications}
+            onChange={(e) => onPatch({ desktopNotifications: e.target.checked })}
+          />
+        </label>
+
+        <label className="rp-toggle-row">
+          <div>
             <div>{t.settingAutoReturn}</div>
             <div className="rp-help-text">{t.settingAutoReturnDesc}</div>
           </div>
@@ -100,6 +112,21 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
                 },
               })
             }
+          >
+            {corners.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="rp-field">
+          <label className="rp-field-label">{t.settingDesktopCorner}</label>
+          <select
+            className="rp-select"
+            value={settings.desktopCorner || 'bottom-right'}
+            onChange={(e) => onPatch({ desktopCorner: e.target.value as CornerPosition })}
           >
             {corners.map((c) => (
               <option key={c} value={c}>

@@ -1,8 +1,18 @@
 # agy-review-popup
 
-Cross-conversation **native permission approval notifier & one-click round-trip jumper** for Google Antigravity.
+Codex pure-white cross-conversation & desktop **native permission approval notifier & one-click round-trip jumper** for Google Antigravity.
 
 [中文文档](./README.zh-CN.md)
+
+## What's New in v3.0.0
+
+- **Codex Pure-White Design**: Always pure `#FFFFFF` surface, moderate `360px` width, subtle hairline border, layered soft shadow, dark charcoal `#111827` primary CTA, and pure-white return capsule — independent of OS dark/light mode.
+- **4-Scene Context-Aware Routing**:
+  - **Source working conversation (focused)**: Zero extra popup — native Antigravity dialog only.
+  - **Another working conversation (focused)**: Pure-white in-app top-right floating toast + one-click return pill.
+  - **Idle / home / new chat (focused)**: Pure-white in-app top-right floating toast.
+  - **Desktop / minimized / another OS app**: Pure-white Windows WPF topmost desktop toast (`ShowActivated=False`, zero focus steal) with one-click restore & jump — even if Antigravity was last on the source chat or `--remote-debugging-port` is absent.
+- **Crash Insurance & Zero Conflict**: OS foreground-process probe prevents false desktop popups when interacting with Antigravity's built-in Browser/Sidecar iframe; desktop toast runs in an isolated child process with a parent-PID orphan watchdog and a 3-failure / 5-minute circuit breaker.
 
 ## Why v2.0?
 

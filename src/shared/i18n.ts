@@ -35,6 +35,9 @@ export interface I18nStrings {
   settingFloating: string;
   settingFloatingDesc: string;
   settingCorner: string;
+  settingDesktop: string;
+  settingDesktopDesc: string;
+  settingDesktopCorner: string;
   settingAutoReturn: string;
   settingAutoReturnDesc: string;
   settingNotifyNormal: string;
@@ -65,7 +68,7 @@ export const STRINGS: Record<LanguageCode, I18nStrings> = {
     simulateNormal: '预览提醒卡片',
     simulateCritical: '预览高危提醒',
     workingDir: '目录',
-    jumpToNative: '前往原对话点原生确认 →',
+    jumpToNative: '前往原对话确认 →',
     dismiss: '忽略',
     dismissAll: '全部忽略',
     waitingElapsed: (sec) => `已等待 ${Math.max(0, sec)}s · 等待原生权限确认`,
@@ -101,6 +104,9 @@ export const STRINGS: Record<LanguageCode, I18nStrings> = {
     settingFloating: '启用当前窗口角落悬浮提醒（需 --remote-debugging-port）',
     settingFloatingDesc: '独立 Shadow DOM 隔离挂载，绝不篡改原生界面、避让桌宠且屏蔽汉化。',
     settingCorner: '悬浮提醒停靠角落（默认右上角避让桌宠）',
+    settingDesktop: '切到桌面 / 其他应用时弹出桌面纯白提醒',
+    settingDesktopDesc: '当 Antigravity 最小化或不在前台时，即使停留在原对话也会在桌面角落弹窗提醒，点一下激活窗口并直达对话。',
+    settingDesktopCorner: '桌面提醒停靠角落',
     settingAutoReturn: '跳转后显示“一键返回原对话”胶囊',
     settingAutoReturnDesc: '点完原对话的系统原生确认框后，可一键回到刚才正在聊天的对话。',
     settingNotifyNormal: '也提醒常规写入/沙盒命令（超时未结束时）',
@@ -112,7 +118,7 @@ export const STRINGS: Record<LanguageCode, I18nStrings> = {
     clearHistory: '清空记录',
     errorTitle: '提醒卡片已自动容错隔离',
     errorRecover: '刷新',
-    guardrailNote: '原生无侵入承诺：v2 版本不拦截任何工具调用、不开第二套审批框，100% 由 Antigravity 系统原装弹窗处理权限，零阻塞且绝不冲突。',
+    guardrailNote: '原生无侵入承诺：v3 版本不拦截任何工具调用、不开第二套审批框，100% 由 Antigravity 系统原装弹窗处理权限；按当前所在对话与桌面焦点智能切换提醒渠道，零阻塞且绝不冲突。',
     overlayBadge: (n) => `${n} 个后台对话待确认`,
     collapse: '收起',
     paneOnlyJumpHint: '未检测到窗口悬浮桥接，请在左侧对话列表点击该对话处理原生弹窗。',
@@ -129,7 +135,7 @@ export const STRINGS: Record<LanguageCode, I18nStrings> = {
     simulateNormal: 'Preview Alert',
     simulateCritical: 'Preview Critical Alert',
     workingDir: 'CWD',
-    jumpToNative: 'Jump to Native Prompt →',
+    jumpToNative: 'Jump to Chat →',
     dismiss: 'Dismiss',
     dismissAll: 'Dismiss All',
     waitingElapsed: (sec) => `Waiting ${Math.max(0, sec)}s · Native approval pending`,
@@ -165,6 +171,9 @@ export const STRINGS: Record<LanguageCode, I18nStrings> = {
     settingFloating: 'Enable Floating Window Toast (requires --remote-debugging-port)',
     settingFloatingDesc: 'Isolated Shadow DOM that never mutates native dialogs or conflicts with pets/i18n.',
     settingCorner: 'Toast Corner (top-right avoids bottom-right pets)',
+    settingDesktop: 'Show pure-white desktop toast when on Desktop / another app',
+    settingDesktopDesc: 'When Antigravity is minimized or unfocused, alerts on your desktop even if Antigravity was last on the source chat.',
+    settingDesktopCorner: 'Desktop Toast Corner',
     settingAutoReturn: 'Show one-click Return Pill after jumping',
     settingAutoReturnDesc: 'After clicking the native prompt, bounce straight back to your previous chat.',
     settingNotifyNormal: 'Also alert on routine mutating tools if still waiting',
@@ -176,7 +185,7 @@ export const STRINGS: Record<LanguageCode, I18nStrings> = {
     clearHistory: 'Clear History',
     errorTitle: 'Notification card safely isolated',
     errorRecover: 'Reload',
-    guardrailNote: 'Native-first guarantee: v2 never blocks tool calls or spawns a second approval box. All approvals stay 100% native in Antigravity.',
+    guardrailNote: 'Native-first guarantee: v3 never blocks tool calls or spawns a second approval box. All approvals stay 100% native in Antigravity with smart 4-scene routing across chats and desktop.',
     overlayBadge: (n) => `${n} Background Chat Waiting`,
     collapse: 'Minimize',
     paneOnlyJumpHint: 'Floating overlay not attached; select this chat in the sidebar to answer its native prompt.',

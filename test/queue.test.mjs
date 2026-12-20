@@ -171,6 +171,84 @@ test('fails quiet when no active window has reported yet, alerts on idle chat, a
   mgr.dispose();
 });
 
+test('4-scene context routing: source chat silent, other/idle overlay, desktop toast, iframe guard, and live transitions', async () => {
+  let osForeground = false; // simulated OS foreground probe result
+  const settings = {
+    ...DEFAULT_SETTINGS,
+    crossConversationOnly: true,
+    desktopNotifications: true,
+    dwellHighRiskMs: 0,
+  };
+  const mgr = new AlertManager({
+    getSettings: () => settings,
+    probeOsForeground: async () => osForeground,
+  });
+
+  // Scene 1: Focused on source chat -> silent ('none')
+  mgr.setActiveConversation('conv-src', 'overlay', 'win-1', { focused: true, visible: true });
+  assert.equal(await mgr.resolveDeliveryChannel('conv-src'), 'none');
+
+  // Scene 2: Focused on another working chat -> 'overlay'
+  assert.equal(await mgr.resolveDeliveryChannel('conv-other'), 'overlay');
+
+  // Scene 3: Focused on idle/home chat '' -> 'overlay'
+  mgr.setActiveConversation('', 'overlay', 'win-1', { focused: true, visible: true });
+  assert.equal(await mgr.resolveDeliveryChannel('conv-src'), 'overlay');
+
+  // Scene 4a: On Desktop / minimized (even though last chat was conv-src!) -> 'desktop'
+  osForeground = false;
+  mgr.setActiveConversation('conv-src', 'overlay', 'win-1', { focused: false, visible: false });
+  assert.equal(await mgr.resolveDeliveryChannel('conv-src'), 'desktop');
+
+  const deskRes = await mgr.onPreToolUse({
+    conversationId: 'conv-src',
+    toolCall: { id: 'tc-desk', name: 'run_command', args: { CommandLine: 'git push', BypassSandbox: true } },
+  });
+  assert.equal(deskRes.alerted, true);
+  assert.equal(deskRes.deliveryChannel, 'desktop');
+  assert.equal(mgr.snapshot().alerts.length, 1);
+  assert.equal(mgr.snapshot().alerts[0].deliveryChannel, 'desktop');
+
+  // Scene 4b: DOM blurred inside Antigravity iframe while OS says Antigravity IS foreground -> stays in-app ('none' on source chat, 'overlay' on other)
+  osForeground = true;
+  assert.equal(await mgr.resolveDeliveryChannel('conv-src'), 'none');
+  assert.equal(await mgr.resolveDeliveryChannel('conv-other'), 'overlay');
+
+  // Live transition: Scene 4 -> Scene 1 (user activates Antigravity already on conv-src) -> auto-clears!
+  mgr.setActiveConversation('conv-src', 'overlay', 'win-1', { focused: true, visible: true });
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(mgr.snapshot().alerts.length, 0);
+
+  // Live transition: Scene 2 ('overlay') -> Scene 4 ('desktop') -> back to Scene 2 ('overlay')
+  const bgAlert = await mgr.onPreToolUse({
+    conversationId: 'conv-bg',
+    toolCall: { id: 'tc-trans', name: 'run_command', args: { CommandLine: 'git push', BypassSandbox: true } },
+  });
+  assert.equal(bgAlert.deliveryChannel, 'overlay');
+
+  osForeground = false;
+  mgr.setActiveConversation('conv-src', 'overlay', 'win-1', { focused: false, visible: true });
+  await mgr.reconcileDelivery();
+  assert.equal(mgr.snapshot().alerts[0].deliveryChannel, 'desktop');
+
+  osForeground = true;
+  mgr.setActiveConversation('conv-src', 'overlay', 'win-1', { focused: true, visible: true });
+  await mgr.reconcileDelivery();
+  assert.equal(mgr.snapshot().alerts[0].deliveryChannel, 'overlay');
+  mgr.dispose();
+
+  // Scene 4c: No CDP overlay attached at all
+  const headlessMgr = new AlertManager({
+    getSettings: () => settings,
+    probeOsForeground: async () => osForeground,
+  });
+  osForeground = false;
+  assert.equal(await headlessMgr.resolveDeliveryChannel('conv-bg'), 'desktop');
+  osForeground = true;
+  assert.equal(await headlessMgr.resolveDeliveryChannel('conv-bg'), 'none');
+  headlessMgr.dispose();
+});
+
 test('CDP target filter matches versioned main.js and loopback targets only', () => {
   assert.ok(APP_DOCUMENT.includes('script[src^="/main.js?"]'));
   assert.equal(
