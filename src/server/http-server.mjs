@@ -62,13 +62,14 @@ export function createReviewServer({
   uiDistDir,
   sidecarUiToken = '',
   hookToken = crypto.randomBytes(24).toString('hex'),
+  getPlugins = () => [],
   getOverlayHealth = () => ({ state: 'pane_only', windows: 0, message: '' }),
   getDesktopHealth = () => ({ supported: false, active: false, circuitOpen: false }),
   onSettingsChanged = () => {},
   onSessionStart = () => {},
   onNavigate = () => false,
-  preloadPath = '',
-  version = '3.0.0',
+  onOpenPage = () => ({ ok: false }),
+  version = '3.2.0',
 }) {
   const sseClients = new Set();
 
@@ -77,6 +78,7 @@ export function createReviewServer({
       version,
       queue: queue.snapshot(),
       settings: settingsStore.value,
+      plugins: getPlugins(),
       overlay: getOverlayHealth(),
       desktop: getDesktopHealth(),
       serverTime: Date.now(),
@@ -123,6 +125,7 @@ export function createReviewServer({
           hasFreshActiveWindow: queue.hasFreshActiveWindow(),
           appFocused: queue.isAnyWindowFocused(),
           activeWindowCount: queue.activeWindows.size,
+          activeGrantsCount: queue.getActiveGrantsCount(),
           totalEvents: queue.stats.totalEvents,
           sameChatSkipped: queue.stats.sameChatSkipped,
           stats: { ...queue.stats },
@@ -154,16 +157,6 @@ export function createReviewServer({
         return sendJson(res, 200, { ok: true, ...result });
       }
 
-      // Legacy v1 compatibility: always passthrough immediately so native prompts work undisturbed.
-      if (pathname === '/api/hook/review' && req.method === 'POST') {
-        if (!checkHookAuth(req)) {
-          return sendJson(res, 401, { error: 'Unauthorized hook token' });
-        }
-        const payload = await readJsonBody(req);
-        queue.onPreToolUse(payload).catch(() => {});
-        return sendJson(res, 200, { decision: 'passthrough' });
-      }
-
       // All UI APIs require Sidecar UI token when set.
       if (pathname.startsWith('/api/')) {
         if (!checkUiAuth(req, url)) {
@@ -172,6 +165,32 @@ export function createReviewServer({
 
         if (pathname === '/api/state' && req.method === 'GET') {
           return sendJson(res, 200, buildPayload());
+        }
+
+        if (pathname === '/api/plugins' && req.method === 'GET') {
+          return sendJson(res, 200, {
+            ok: true,
+            plugins: getPlugins(true),
+            grants: queue.getGrantsMap(),
+          });
+        }
+
+        if (pathname === '/api/grants' && req.method === 'POST') {
+          const body = await readJsonBody(req);
+          const result = queue.setPluginGrant(body.conversationId, body.pluginKey, Boolean(body.enabled));
+          if (!result.ok) return sendJson(res, 400, result);
+          return sendJson(res, 200, result);
+        }
+
+        if (pathname === '/api/grants/clear' && req.method === 'POST') {
+          const body = await readJsonBody(req);
+          const result = queue.clearPluginGrants(body.conversationId || '*');
+          return sendJson(res, 200, result);
+        }
+
+        if (pathname === '/api/open-page' && req.method === 'POST') {
+          const result = onOpenPage();
+          return sendJson(res, 200, { ok: Boolean(result?.ok !== false) });
         }
 
         if (pathname === '/api/events' && req.method === 'GET') {
@@ -286,13 +305,6 @@ export function createReviewServer({
         }
 
         return sendJson(res, 404, { error: 'Unknown API endpoint' });
-      }
-
-      if (pathname === '/sidecar-preload.js' && req.method === 'GET') {
-        const content = preloadPath && existsSync(preloadPath) ? readFileSync(preloadPath, 'utf8') : '';
-        res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
-        res.end(content);
-        return;
       }
 
       if (!uiDistDir || !existsSync(uiDistDir)) {

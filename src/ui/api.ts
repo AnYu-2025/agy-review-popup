@@ -128,3 +128,21 @@ export function clearHistory() {
 export function simulateAlert(risk: 'high' | 'critical') {
   return apiPost<{ ok: boolean }>('/api/simulate', { risk });
 }
+
+export function setPluginGrant(conversationId: string, pluginKey: string, enabled: boolean) {
+  return apiPost<{ ok: boolean; grants: Record<string, string[]> }>('/api/grants', {
+    conversationId,
+    pluginKey,
+    enabled,
+  });
+}
+
+export function clearPluginGrants(conversationId: string) {
+  return apiPost<{ ok: boolean; grants: Record<string, string[]> }>('/api/grants/clear', {
+    conversationId,
+  });
+}
+
+export function openPermissionsPage() {
+  return apiPost<{ ok: boolean }>('/api/open-page', {});
+}

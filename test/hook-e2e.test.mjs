@@ -303,3 +303,91 @@ test('SessionStart hook warms sidecar synchronously with {} and invokes onSessio
     rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('E2E per-conversation plugin auto-allow hook emits {"decision":"allow"} only when granted and safe', async () => {
+  const tmp = mkdtempSync(join(tmpdir(), 'agy-rp-grant-e2e-'));
+  const settingsStore = new SettingsStore(join(tmp, 'settings.json'));
+  const catalog = [
+    {
+      key: 'plugin:agy-fast',
+      id: 'agy-fast',
+      kind: 'plugin',
+      toggleable: true,
+      mcpPrefixes: ['mcp_agy-fast_', 'mcp_agy_fast_', 'mcp_agy-fast_fast_'],
+      serverIdentifiers: ['fast', 'agy-fast_fast'],
+    },
+  ];
+  const queue = new AlertManager({
+    getSettings: () => settingsStore.value,
+    getPluginCatalog: () => catalog,
+    historyFile: join(tmp, 'history.json'),
+  });
+  const httpBundle = createReviewServer({
+    queue,
+    settingsStore,
+    uiDistDir: resolve('dist/ui'),
+    getPlugins: () => catalog,
+  });
+  await new Promise((r) => httpBundle.server.listen(0, '127.0.0.1', r));
+  const { port } = httpBundle.server.address();
+  writeFileSync(join(tmp, 'runtime.json'), JSON.stringify({ port, token: httpBundle.hookToken }), 'utf8');
+
+  try {
+    queue.setPluginGrant('conv-grant-1', 'plugin:agy-fast', true);
+    queue.setPluginGrant('conv-grant-1', 'builtin:run_command', true);
+
+    // Granted MCP mutating tool -> {"decision":"allow"}
+    const r1 = await runHookProcess(
+      {
+        hookEventName: 'PreToolUse',
+        conversationId: 'conv-grant-1',
+        toolCall: { id: 'tc-g1', name: 'mcp_agy-fast_fast_apply_edits', args: { edits: [] } },
+      },
+      { AGY_REVIEW_POPUP_DATA_DIR: tmp }
+    );
+    assert.equal(r1.code, 0);
+    assert.deepEqual(JSON.parse(r1.stdout), { decision: 'allow' });
+
+    // Granted MCP read-only tool -> {"decision":"allow"} (not fast-skipped on pre_tool_use)
+    const r2 = await runHookProcess(
+      {
+        hookEventName: 'PreToolUse',
+        conversationId: 'conv-grant-1',
+        toolCall: { id: 'tc-g2', name: 'mcp_agy-fast_fast_batch_search', args: { queries: [] } },
+      },
+      { AGY_REVIEW_POPUP_DATA_DIR: tmp }
+    );
+    assert.equal(r2.code, 0);
+    assert.deepEqual(JSON.parse(r2.stdout), { decision: 'allow' });
+
+    // Safety lock: BypassSandbox=true -> {}
+    const r3 = await runHookProcess(
+      {
+        hookEventName: 'PreToolUse',
+        conversationId: 'conv-grant-1',
+        toolCall: { id: 'tc-g3', name: 'run_command', args: { CommandLine: 'npm test', BypassSandbox: true } },
+      },
+      { AGY_REVIEW_POPUP_DATA_DIR: tmp }
+    );
+    assert.equal(r3.code, 0);
+    assert.deepEqual(JSON.parse(r3.stdout), {});
+
+    // Toggle OFF -> {}
+    queue.setPluginGrant('conv-grant-1', 'plugin:agy-fast', false);
+    const r4 = await runHookProcess(
+      {
+        hookEventName: 'PreToolUse',
+        conversationId: 'conv-grant-1',
+        toolCall: { id: 'tc-g4', name: 'mcp_agy-fast_fast_apply_edits', args: { edits: [] } },
+      },
+      { AGY_REVIEW_POPUP_DATA_DIR: tmp }
+    );
+    assert.equal(r4.code, 0);
+    assert.deepEqual(JSON.parse(r4.stdout), {});
+  } finally {
+    queue.dispose();
+    httpBundle.closeSseClients();
+    await new Promise((r) => httpBundle.server.close(r));
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});

@@ -10,7 +10,7 @@ export const DEFAULT_SETTINGS = Object.freeze({
   desktopNotifications: true,
   desktopCorner: 'bottom-right',
   dwellHighRiskMs: 1200,
-  dwellNormalMs: 2500,
+  dwellNormalMs: 8000,
   notifyNormalTools: true,
   alertTtlSec: 300,
   autoReturnPill: true,
@@ -47,7 +47,7 @@ export function sanitizeSettings(raw = {}, base = DEFAULT_SETTINGS) {
       typeof raw?.desktopNotifications === 'boolean' ? raw.desktopNotifications : base.desktopNotifications,
     desktopCorner,
     dwellHighRiskMs: clampInt(raw?.dwellHighRiskMs, 0, 5000, base.dwellHighRiskMs),
-    dwellNormalMs: clampInt(raw?.dwellNormalMs, 300, 10000, base.dwellNormalMs),
+    dwellNormalMs: clampInt(raw?.dwellNormalMs, 300, 20000, base.dwellNormalMs),
     notifyNormalTools: typeof raw?.notifyNormalTools === 'boolean' ? raw.notifyNormalTools : base.notifyNormalTools,
     alertTtlSec: clampInt(raw?.alertTtlSec, 30, 1800, base.alertTtlSec),
     autoReturnPill: typeof raw?.autoReturnPill === 'boolean' ? raw.autoReturnPill : base.autoReturnPill,
@@ -66,6 +66,13 @@ export class SettingsStore {
     try {
       if (!existsSync(this.filePath)) return sanitizeSettings({}, DEFAULT_SETTINGS);
       const parsed = JSON.parse(readFileSync(this.filePath, 'utf8'));
+      const legacySchema = Number(parsed?.schemaVersion || 1) < 2;
+      if (legacySchema && parsed?.dwellNormalMs === 2500) {
+        const migrated = sanitizeSettings({ ...parsed, dwellNormalMs: DEFAULT_SETTINGS.dwellNormalMs }, DEFAULT_SETTINGS);
+        this.value = migrated;
+        this.save();
+        return migrated;
+      }
       return sanitizeSettings(parsed, DEFAULT_SETTINGS);
     } catch {
       return sanitizeSettings({}, DEFAULT_SETTINGS);
@@ -90,7 +97,7 @@ export class SettingsStore {
     try {
       mkdirSync(dirname(this.filePath), { recursive: true });
       const tmp = `${this.filePath}.${process.pid}.tmp`;
-      writeFileSync(tmp, `${JSON.stringify(this.value, null, 2)}\n`, 'utf8');
+      writeFileSync(tmp, `${JSON.stringify({ ...this.value, schemaVersion: 2 }, null, 2)}\n`, 'utf8');
       renameSync(tmp, this.filePath);
     } catch {
       // Non-fatal: keep in-memory settings running.

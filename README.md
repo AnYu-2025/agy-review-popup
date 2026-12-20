@@ -4,6 +4,12 @@ Codex pure-white cross-conversation & desktop **native permission approval notif
 
 [中文文档](./README.zh-CN.md)
 
+## What's New in v3.2.0
+
+- **Fixes Instant-Disappear Popups**: Raised default routine-tool debounce (`dwellNormalMs`) from `2500ms` to `8000ms` (with automatic `schemaVersion: 2` migration) so fast sandboxed commands finish silently instead of flashing, added a `60s` `completedToolCalls` tombstone map + `lastStopByConv` guard against async `PreToolUse`/`PostToolUse` races, and tightened nameless `PostToolUse` fallback matching.
+- **Per-Conversation Plugin Permissions Page**: Open a standalone Codex pure-white control page (via the overlay `⚙` button, `scripts/open-permissions.cmd`, `npm run open:ui`, or `pageUrl` in `runtime.json`) to toggle **"Always Allow in This Chat"** ON/OFF for installed MCP plugins (`agy-fast`, `agy-github`, `usage-monitor`, etc.) and built-in tool groups (`run_command`, file edits, `browser_*`, `run_workflow`) without re-entering the side status bar (`has_web_ui: false`). Critical operations, sensitive files, `BypassSandbox=true`, and stricter plugin hooks remain fail-closed.
+- **Leaner Codebase**: Removed legacy v1 `/api/hook/review` and `/sidecar-preload.js` routes, dead `ReviewQueue` alias, unused `allowRemember`/`signature` fields, and dead v1 CSS rules; extracted shared `archiveAlert` and `broadcastState` helpers.
+
 ## What's New in v3.1.0
 
 - **Default Bottom-Right Popup**: Both the Codex pure-white in-app floating overlay (`offsetX: 20, offsetY: 20`) and the Windows desktop toast now default to the bottom-right corner with upward card stacking (`column-reverse`) and `z-index: 2147483100` (above desktop pets while keeping idle click-through via `pointer-events: none`).

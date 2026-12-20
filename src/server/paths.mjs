@@ -27,6 +27,7 @@ export function resolvePluginPaths(env = process.env, home = homedir()) {
   return {
     geminiDir,
     appDataDir,
+    pluginsDir: join(geminiDir, 'config', 'plugins'),
     dataDir,
     runtimeFile: join(dataDir, 'runtime.json'),
     settingsFile: join(dataDir, 'settings.json'),

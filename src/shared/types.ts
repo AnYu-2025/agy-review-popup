@@ -6,11 +6,9 @@ export interface RiskInfo {
   level: RiskLevel;
   readOnly: boolean;
   likelyNeedsNativeApproval: boolean;
-  allowRemember: boolean;
   summary: string;
   detail: string;
   warnings: string[];
-  signature: string;
 }
 
 export interface ApprovalAlert {
@@ -55,6 +53,7 @@ export interface AlertStats {
   totalEvents: number;
   sessionsWarmed?: number;
   autoSkippedReadOnly: number;
+  autoAllowedCount?: number;
   sameChatSkipped: number;
   autoCompletedBeforeAlert: number;
   alertsShown: number;
@@ -64,6 +63,25 @@ export interface AlertStats {
   autoClearedCount: number;
 }
 
+export interface PluginCatalogItem {
+  key: string;
+  id: string;
+  kind: 'plugin' | 'builtin';
+  displayName: string;
+  displayNameZh?: string;
+  description: string;
+  descriptionZh?: string;
+  version?: string;
+  mcpServers: string[];
+  toggleable: boolean;
+}
+
+export interface KnownConversation {
+  id: string;
+  title: string;
+  lastSeenAt: number;
+}
+
 export interface QueueSnapshot {
   activeConversationId: string;
   activeConversationSource: string;
@@ -71,6 +89,8 @@ export interface QueueSnapshot {
   alerts: ApprovalAlert[];
   returnTarget: ReturnTarget | null;
   history: HistoryEntry[];
+  grants?: Record<string, string[]>;
+  conversations?: KnownConversation[];
   stats: AlertStats;
 }
 
@@ -115,6 +135,7 @@ export interface HubStatePayload {
   version: string;
   queue: QueueSnapshot;
   settings: PluginSettings;
+  plugins?: PluginCatalogItem[];
   overlay: OverlayHealth;
   desktop?: DesktopHealth;
   serverTime: number;

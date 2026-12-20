@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-// Ultra-lean non-blocking lifecycle notifier hook for agy-review-popup v3.1.
-// Strict guarantee: NEVER blocks, NEVER opens a duplicate permission dialog,
-// NEVER overrides Antigravity native security prompts or other hooks.
-// Always emits `{}` on stdout so Antigravity handles permissions natively.
+// Ultra-lean lifecycle hook for agy-review-popup v3.2.
+// Default: emits `{}` so Antigravity handles permissions natively with zero blocking.
+// Opt-in grant: emits `{"decision":"allow"}` ONLY when the user explicitly toggled a plugin/tool
+// ON for this conversation on the Review Popup permissions page AND Sidecar safety lock passed
+// (critical operations & BypassSandbox=true always remain `{}`).
 import { existsSync, readFileSync } from 'node:fs';
 import { resolveRuntimeCandidates } from '../src/server/paths.mjs';
 
@@ -157,6 +158,15 @@ function normalizePayload(rawPayload) {
   };
 }
 
+function emitAllow() {
+  process.stdout.write('{"decision":"allow"}\n');
+}
+
+function isMcpToolCall(toolName) {
+  const lower = String(toolName || '').trim().toLowerCase();
+  return lower === 'call_mcp_tool' || lower.startsWith('mcp_');
+}
+
 async function main() {
   const raw = (await readStdin()).trim();
   if (!raw) {
@@ -180,11 +190,12 @@ async function main() {
   }
 
   // Fast-path (<2ms) skip for purely read-only tool calls.
+  // Exception: on pre_tool_use, forward MCP tool calls so user-enabled per-conversation MCP grants can auto-allow.
   if (event === 'pre_tool_use' || event === 'post_tool_use') {
     const toolCall = payload.toolCall && typeof payload.toolCall === 'object' ? payload.toolCall : {};
     const toolName = String(toolCall.name || '');
     const args = toolCall.args && typeof toolCall.args === 'object' ? toolCall.args : {};
-    if (isQuickReadOnly(toolName, args)) {
+    if (isQuickReadOnly(toolName, args) && !(event === 'pre_tool_use' && isMcpToolCall(toolName))) {
       emitPass();
       return;
     }
@@ -215,7 +226,7 @@ async function main() {
   const timeoutMs = Math.max(200, Math.min(2500, Number(process.env.AGY_REVIEW_HOOK_TIMEOUT_MS) || 600));
 
   try {
-    await fetch(`http://127.0.0.1:${port}/api/hook/event`, {
+    const res = await fetch(`http://127.0.0.1:${port}/api/hook/event`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -224,6 +235,13 @@ async function main() {
       body: JSON.stringify({ event, payload }),
       signal: AbortSignal.timeout(timeoutMs),
     });
+    if (event === 'pre_tool_use' && res.ok) {
+      const data = await res.json().catch(() => null);
+      if (data && data.decision === 'allow') {
+        emitAllow();
+        return;
+      }
+    }
   } catch {
     // Non-fatal: sidecar offline or restarting never disrupts Antigravity.
   }

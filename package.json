@@ -1,6 +1,6 @@
 {
   "name": "agy-review-popup",
-  "version": "3.1.0",
+  "version": "3.2.0",
   "description": "Codex pure-white cross-conversation & desktop native permission approval notifier and one-click round-trip jumper for Google Antigravity.",
   "type": "module",
   "private": true,
@@ -17,6 +17,7 @@
     "test:server": "node --test \"test/*.test.mjs\"",
     "test:ui": "vitest run",
     "test": "npm run typecheck && npm run test:server && npm run test:ui",
+    "open:ui": "node scripts/open-permissions.mjs",
     "install:local": "node scripts/install.mjs install",
     "uninstall:local": "node scripts/install.mjs uninstall"
   },

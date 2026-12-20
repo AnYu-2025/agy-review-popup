@@ -67,7 +67,11 @@ try {
   $body = (@{ event = $event; payload = $payload } | ConvertTo-Json -Depth 10 -Compress)
   $bytes = [System.Text.Encoding]::UTF8.GetBytes($body)
   $headers = @{ 'x-review-popup-token' = $token }
-  [void](Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:$port/api/hook/event" -ContentType 'application/json; charset=utf-8' -Headers $headers -Body $bytes -TimeoutSec 2)
+  $resp = Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:$port/api/hook/event" -ContentType 'application/json; charset=utf-8' -Headers $headers -Body $bytes -TimeoutSec 2
+  if ($event -eq 'pre_tool_use' -and $resp -and $resp.decision -eq 'allow') {
+    [Console]::WriteLine('{"decision":"allow"}')
+    exit 0
+  }
 } catch {
   # Fail-open silently; native Antigravity prompt handles permissions undisturbed.
 }

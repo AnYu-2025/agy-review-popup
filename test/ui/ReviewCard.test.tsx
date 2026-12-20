@@ -24,11 +24,9 @@ function makeAlert(overrides: Partial<ApprovalAlert> = {}): ApprovalAlert {
       level: 'high',
       readOnly: false,
       likelyNeedsNativeApproval: true,
-      allowRemember: false,
       summary: 'Run deployment command',
       detail: 'npm run deploy',
       warnings: ['BypassSandbox=true (runs outside terminal sandbox)'],
-      signature: 'run_command:npm:run',
     },
     ...overrides,
   };

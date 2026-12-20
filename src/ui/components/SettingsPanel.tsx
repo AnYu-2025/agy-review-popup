@@ -156,9 +156,9 @@ export const SettingsPanel: React.FC<SettingsPanelProps> = ({
           </label>
           <input
             type="range"
-            min={500}
-            max={6000}
-            step={300}
+            min={1000}
+            max={15000}
+            step={500}
             value={settings.dwellNormalMs}
             onChange={(e) => onPatch({ dwellNormalMs: Number(e.target.value) })}
           />

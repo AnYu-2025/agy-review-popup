@@ -1,8 +1,8 @@
 {
   "name": "agy-review-popup",
   "displayName": "Review Popup",
-  "version": "3.1.0",
-  "description": "Codex pure-white cross-conversation & desktop native permission approval notifier for Antigravity: zero popup on source chat, pure-white floating toast on other/idle chats, and topmost desktop toast when Antigravity is minimized or unfocused.",
+  "version": "3.2.0",
+  "description": "Codex pure-white cross-conversation & desktop native permission approval notifier with per-conversation plugin auto-allow control page for Antigravity.",
   "logo": "assets/logo.svg",
   "author": {
     "name": "AnYu-2025",
@@ -15,7 +15,7 @@
   },
   "suggestedPrompts": [
     "检查 Review Popup 插件运行状态与悬浮层挂载状态",
-    "配置跨对话原生权限提醒延迟与悬浮角落位置",
-    "测试 Review Popup 跨对话悬浮提醒与一键往返跳转"
+    "打开 Review Popup 本对话插件权限开关页面",
+    "配置跨对话原生权限提醒延迟与悬浮角落位置"
   ]
 }

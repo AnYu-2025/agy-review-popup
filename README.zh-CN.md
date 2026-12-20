@@ -4,6 +4,12 @@
 
 [English README](./README.md)
 
+## v3.2.0 核心升级
+
+- **根治“弹窗还没点就瞬间消失”**：将常规沙盒工具防误报延迟 `dwellNormalMs` 默认从 `2500ms` 提升至 `8000ms`（自动平滑迁移旧版配置），消除 3–7s 常规沙盒命令闪现即消；新增 `60s` `completedToolCalls` 墓碑表与 `lastStopByConv` 守卫，彻底杜绝异步 `PreToolUse`/`PostToolUse` 竞态产生的幽灵弹窗；收紧无 `toolCallId` 的 `PostToolUse` 兜底匹配避免误清其他提醒。
+- **新增“本对话插件权限”独立开关页**：在不占用侧边栏（保持 `has_web_ui: false`）的前提下，可通过悬浮栏 `⚙` 按钮、`scripts/open-permissions.cmd`、`npm run open:ui` 或 `runtime.json` 中的 `pageUrl` 一键打开纯白管理页，为当前对话单独开关已安装 MCP 插件与内置高频工具组的“本对话一直允许”权限。极高危命令、敏感文件、`BypassSandbox=true` 及更严格的安全钩子（如 `agy-github` Tier 2/3）始终强制原生确认。
+- **代码瘦身去冗余**：移除旧版 v1 `/api/hook/review`、`/sidecar-preload.js`、`ReviewQueue` 废弃别名、`risk.mjs` 冗余 `allowRemember`/`signature` 字段与废弃 CSS，合并 `archiveAlert` 与 `broadcastState` 公共逻辑。
+
 ## v3.1.0 核心升级
 
 - **默认右下角弹窗**：应用内 Codex 纯白悬浮层（`offsetX: 20, offsetY: 20`）与 Windows 桌面弹窗默认均停靠右下角，采用向上堆叠布局（`column-reverse`）与 `z-index: 2147483100`（高于桌宠层级，空闲时 `pointer-events: none` 完全穿透不挡点击）。

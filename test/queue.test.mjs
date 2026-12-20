@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { AlertManager } from '../src/server/queue.mjs';
-import { DEFAULT_SETTINGS } from '../src/server/settings.mjs';
+import { DEFAULT_SETTINGS, SettingsStore } from '../src/server/settings.mjs';
 import { APP_DOCUMENT, OverlayBridge, isAntigravityAppTarget } from '../src/server/cdp-overlay.mjs';
 
 test('skips same-conversation events when crossConversationOnly is enabled and refreshes heartbeat', async () => {
@@ -324,4 +324,151 @@ test('OverlayBridge uses adaptive polling intervals and caches overlay script ac
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }
+});
+
+test('tombstone prevents ghost alert when PostToolUse or Stop arrives during async PreToolUse awaits', async () => {
+  const settings = { ...DEFAULT_SETTINGS, dwellHighRiskMs: 0, dwellNormalMs: 0 };
+  let releaseTitle;
+  const mgr = new AlertManager({
+    getSettings: () => settings,
+    resolveTitle: () => new Promise((r) => { releaseTitle = () => r('Slow Chat'); }),
+  });
+  mgr.setActiveConversation('conv-active', 'overlay');
+
+  // Start PreToolUse that blocks awaiting resolveTitle
+  const pendingPre = mgr.onPreToolUse({
+    conversationId: 'conv-bg',
+    toolCall: { id: 'tc-race', name: 'run_command', args: { CommandLine: 'git push', BypassSandbox: true } },
+  });
+  await new Promise((r) => setTimeout(r, 15));
+
+  // Tool finishes BEFORE resolveTitle resolves!
+  mgr.onPostToolUse({ conversationId: 'conv-bg', toolCall: { id: 'tc-race', name: 'run_command' } });
+  releaseTitle();
+  const res1 = await pendingPre;
+  assert.equal(res1.tracked, false);
+  assert.equal(res1.reason, 'already_completed');
+  assert.equal(mgr.snapshot().alerts.length, 0);
+
+  // Stop arriving mid-flight also suppresses ghost alert
+  let releaseTitle2;
+  mgr.resolveTitle = () => new Promise((r) => { releaseTitle2 = () => r('Slow Chat 2'); });
+  const pendingPre2 = mgr.onPreToolUse({
+    conversationId: 'conv-bg-stop',
+    toolCall: { id: 'tc-stop-race', name: 'run_command', args: { CommandLine: 'git push', BypassSandbox: true } },
+  });
+  await new Promise((r) => setTimeout(r, 15));
+  mgr.onStop({ conversationId: 'conv-bg-stop' });
+  releaseTitle2();
+  const res2 = await pendingPre2;
+  assert.equal(res2.tracked, false);
+  assert.equal(res2.reason, 'already_completed');
+  assert.equal(mgr.snapshot().alerts.length, 0);
+  mgr.dispose();
+});
+
+test('nameless PostToolUse does not clear an active alert with a distinct toolCallId', async () => {
+  const settings = { ...DEFAULT_SETTINGS, dwellHighRiskMs: 0 };
+  const mgr = new AlertManager({ getSettings: () => settings });
+  mgr.setActiveConversation('conv-active', 'overlay');
+
+  await mgr.onPreToolUse({
+    conversationId: 'conv-bg',
+    toolCall: { id: 'tc-real-123', name: 'run_command', args: { CommandLine: 'npm run deploy', BypassSandbox: true } },
+  });
+  assert.equal(mgr.snapshot().alerts.length, 1);
+
+  mgr.onPostToolUse({ conversationId: 'conv-bg', toolCall: { name: 'run_command' } });
+  assert.equal(mgr.snapshot().alerts.length, 1);
+  mgr.dispose();
+});
+
+test('defaults dwellNormalMs to 8000 and migrates legacy 2500 setting cleanly', () => {
+  assert.equal(DEFAULT_SETTINGS.dwellNormalMs, 8000);
+  const tmp = mkdtempSync(join(tmpdir(), 'agy-rp-migrate-'));
+  const file = join(tmp, 'settings.json');
+  try {
+    writeFileSync(file, JSON.stringify({ dwellNormalMs: 2500, enabled: true }), 'utf8');
+    const store = new SettingsStore(file);
+    assert.equal(store.value.dwellNormalMs, 8000);
+    // Reload keeps explicit user value once schemaVersion=2 is written
+    store.patch({ dwellNormalMs: 2500 });
+    const reloaded = new SettingsStore(file);
+    assert.equal(reloaded.value.dwellNormalMs, 2500);
+  } finally {
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('per-conversation plugin grants auto-allow safe calls, persist across Stop, and enforce hard safety lock', async () => {
+  const catalog = [
+    {
+      key: 'plugin:agy-fast',
+      id: 'agy-fast',
+      kind: 'plugin',
+      toggleable: true,
+      mcpPrefixes: ['mcp_agy-fast_', 'mcp_agy_fast_', 'mcp_agy-fast_fast_'],
+      serverIdentifiers: ['fast', 'agy-fast_fast'],
+    },
+  ];
+  const mgr = new AlertManager({
+    getSettings: () => DEFAULT_SETTINGS,
+    getPluginCatalog: () => catalog,
+  });
+  mgr.setActiveConversation('conv-1', 'overlay');
+  mgr.setPluginGrant('conv-1', 'plugin:agy-fast', true);
+  mgr.setPluginGrant('conv-1', 'builtin:run_command', true);
+
+  // Even on active conversation and for MCP read-only tools -> decision: 'allow'
+  const allowedMcp = await mgr.onPreToolUse({
+    conversationId: 'conv-1',
+    toolCall: { id: 'tc-m1', name: 'mcp_agy-fast_fast_batch_search', args: { queries: [] } },
+  });
+  assert.equal(allowedMcp.decision, 'allow');
+  assert.equal(mgr.stats.autoAllowedCount, 1);
+
+  // Safe sandboxed command -> allowed
+  const allowedCmd = await mgr.onPreToolUse({
+    conversationId: 'conv-1',
+    toolCall: { id: 'tc-c1', name: 'run_command', args: { CommandLine: 'npm test', BypassSandbox: false } },
+  });
+  assert.equal(allowedCmd.decision, 'allow');
+
+  // Grants persist across Stop
+  mgr.onStop({ conversationId: 'conv-1' });
+  const allowedAfterStop = await mgr.onPreToolUse({
+    conversationId: 'conv-1',
+    toolCall: { id: 'tc-c2', name: 'run_command', args: { CommandLine: 'npm test', BypassSandbox: false } },
+  });
+  assert.equal(allowedAfterStop.decision, 'allow');
+
+  // Hard safety lock: BypassSandbox=true NEVER auto-allows
+  const bypassRes = await mgr.onPreToolUse({
+    conversationId: 'conv-1',
+    toolCall: { id: 'tc-b1', name: 'run_command', args: { CommandLine: 'npm test', BypassSandbox: true } },
+  });
+  assert.notEqual(bypassRes.decision, 'allow');
+
+  // Hard safety lock: critical command NEVER auto-allows
+  const critRes = await mgr.onPreToolUse({
+    conversationId: 'conv-1',
+    toolCall: { id: 'tc-crit', name: 'run_command', args: { CommandLine: 'rm -rf /tmp/x', BypassSandbox: false } },
+  });
+  assert.notEqual(critRes.decision, 'allow');
+
+  // Different conversation is NOT granted
+  const otherConv = await mgr.onPreToolUse({
+    conversationId: 'conv-2',
+    toolCall: { id: 'tc-o1', name: 'mcp_agy-fast_fast_apply_edits', args: { edits: [] } },
+  });
+  assert.notEqual(otherConv.decision, 'allow');
+
+  // Disable grant -> returns to normal
+  mgr.setPluginGrant('conv-1', 'plugin:agy-fast', false);
+  const offRes = await mgr.onPreToolUse({
+    conversationId: 'conv-1',
+    toolCall: { id: 'tc-off', name: 'mcp_agy-fast_fast_apply_edits', args: { edits: [] } },
+  });
+  assert.notEqual(offRes.decision, 'allow');
+  mgr.dispose();
 });

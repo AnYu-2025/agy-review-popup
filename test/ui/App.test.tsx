@@ -7,9 +7,40 @@ import type { HubStatePayload } from '../../src/shared/types';
 function makeState(): HubStatePayload {
   const now = Date.now();
   return {
-    version: '3.1.0',
+    version: '3.2.0',
     serverTime: now,
     overlay: { state: 'mounted', windows: 1, message: '' },
+    plugins: [
+      {
+        key: 'plugin:agy-fast',
+        id: 'agy-fast',
+        kind: 'plugin',
+        displayName: 'AGY Fast',
+        description: 'Fast batched tools',
+        mcpServers: ['fast'],
+        toggleable: true,
+      },
+      {
+        key: 'plugin:hagemi-pet-agy',
+        id: 'hagemi-pet-agy',
+        kind: 'plugin',
+        displayName: 'Hagemi Pet',
+        description: 'Desktop pet',
+        mcpServers: [],
+        toggleable: false,
+      },
+      {
+        key: 'builtin:run_command',
+        id: 'run_command',
+        kind: 'builtin',
+        displayName: 'Terminal Commands (Sandbox)',
+        displayNameZh: '终端命令（沙盒内）',
+        description: 'Allow sandboxed commands',
+        descriptionZh: '允许本对话常规沙盒命令',
+        mcpServers: [],
+        toggleable: true,
+      },
+    ],
     settings: {
       enabled: true,
       language: 'zh-CN',
@@ -19,7 +50,7 @@ function makeState(): HubStatePayload {
       desktopNotifications: true,
       desktopCorner: 'bottom-right',
       dwellHighRiskMs: 1200,
-      dwellNormalMs: 2500,
+      dwellNormalMs: 8000,
       notifyNormalTools: true,
       alertTtlSec: 300,
       autoReturnPill: true,
@@ -29,6 +60,12 @@ function makeState(): HubStatePayload {
     queue: {
       activeConversationId: 'conv-current',
       activeConversationSource: 'overlay',
+      conversations: [
+        { id: 'conv-current', title: 'Current Coding Chat', lastSeenAt: now },
+      ],
+      grants: {
+        'conv-current': ['builtin:run_command'],
+      },
       alerts: [
         {
           id: 'a-1',
@@ -47,11 +84,9 @@ function makeState(): HubStatePayload {
             level: 'high',
             readOnly: false,
             likelyNeedsNativeApproval: true,
-            allowRemember: false,
             summary: 'Push main branch',
             detail: 'git push origin main',
             warnings: ['BypassSandbox=true'],
-            signature: 'run_command:git:push',
           },
         },
       ],
@@ -116,8 +151,37 @@ describe('App (v2 Native Notifier)', () => {
     expect(screen.getByText(/原生无侵入承诺/)).toBeInTheDocument();
   });
 
+  it('renders plugin permissions tab, toggles grants, and clears grants for current chat', () => {
+    const onToggleGrant = vi.fn();
+    const onClearGrants = vi.fn();
+    render(
+      <App
+        initialState={makeState()}
+        initialTab="permissions"
+        disableNetwork
+        onToggleGrantOverride={onToggleGrant}
+        onClearGrantsOverride={onClearGrants}
+      />
+    );
+
+    expect(screen.getByText('本对话插件一直允许')).toBeInTheDocument();
+    expect(screen.getByText('AGY Fast')).toBeInTheDocument();
+    expect(screen.getByText('Hagemi Pet')).toBeInTheDocument();
+
+    const fastSwitch = screen.getByRole('switch', { name: 'AGY Fast' });
+    expect(fastSwitch).toHaveAttribute('aria-checked', 'false');
+    fireEvent.click(fastSwitch);
+    expect(onToggleGrant).toHaveBeenCalledWith('conv-current', 'plugin:agy-fast', true);
+
+    const cmdSwitch = screen.getByRole('switch', { name: '终端命令（沙盒内）' });
+    expect(cmdSwitch).toHaveAttribute('aria-checked', 'true');
+
+    fireEvent.click(screen.getByRole('button', { name: '全部关闭' }));
+    expect(onClearGrants).toHaveBeenCalledWith('conv-current');
+  });
+
   it('never crashes when receiving an empty or partial state object during startup/reconnect', () => {
-    render(<App initialState={{} as unknown as HubStatePayload} disableNetwork />);
+    render(<App initialState={{} as unknown as HubStatePayload} initialTab="pending" disableNetwork />);
     expect(screen.getByText('Review Popup')).toBeInTheDocument();
     expect(screen.getByText('当前没有等待确认的后台对话')).toBeInTheDocument();
   });

@@ -3,9 +3,26 @@ import type { LanguageCode, RiskLevel } from './types';
 export interface I18nStrings {
   appTitle: string;
   subtitle: string;
+  tabPermissions: string;
   tabPending: string;
   tabHistory: string;
   tabSettings: string;
+  permTitle: string;
+  permSubtitle: string;
+  permConvLabel: string;
+  permNoConv: string;
+  permCustomConvPlaceholder: string;
+  permApplyConv: string;
+  permActiveBadge: (n: number) => string;
+  permClearAll: string;
+  permSectionPlugins: string;
+  permSectionBuiltins: string;
+  permSectionOther: string;
+  permOtherNote: string;
+  permSafetyNote: string;
+  permEnabledLabel: string;
+  permDisabledLabel: string;
+  overlayOpenPermissions: string;
   emptyPendingTitle: string;
   emptyPendingDesc: string;
   emptyHistory: string;
@@ -59,9 +76,26 @@ export const STRINGS: Record<LanguageCode, I18nStrings> = {
   'zh-CN': {
     appTitle: 'Review Popup',
     subtitle: '跨对话原生权限提醒 · 一键往返跳转',
+    tabPermissions: '插件权限',
     tabPending: '待确认',
     tabHistory: '提醒记录',
     tabSettings: '设置',
+    permTitle: '本对话插件一直允许',
+    permSubtitle: '仅对下方选中的对话生效，随时可一键打开或关闭。',
+    permConvLabel: '目标对话',
+    permNoConv: '暂无活跃对话，可手动输入对话 ID 或先在 Antigravity 中打开一个对话。',
+    permCustomConvPlaceholder: '输入对话 ID（例如 abc123...）',
+    permApplyConv: '应用',
+    permActiveBadge: (n) => `已开启 ${n} 项`,
+    permClearAll: '全部关闭',
+    permSectionPlugins: '已安装插件（MCP 授权）',
+    permSectionBuiltins: '内置高频工具组',
+    permSectionOther: '其他已安装插件',
+    permOtherNote: '以下插件无独立 MCP 授权工具，不会弹出插件审批框。',
+    permSafetyNote: '安全底线：极高危命令（如 rm -rf、git push --force）、敏感文件（.env / config.json / 密钥）、沙盒外命令（BypassSandbox=true）以及更严格的插件安全钩子（如 agy-github Tier 2/3）始终保持原生确认，不会被自动放行。',
+    permEnabledLabel: '已允许',
+    permDisabledLabel: '原生确认',
+    overlayOpenPermissions: '打开插件权限页',
     emptyPendingTitle: '当前没有等待确认的后台对话',
     emptyPendingDesc: '当其他后台对话触发 Antigravity 原生权限确认时，这里与当前窗口角落会弹出极简提醒，一键跳转去点原装选项框，点完再一键返回。',
     emptyHistory: '暂无提醒记录。',
@@ -82,6 +116,7 @@ export const STRINGS: Record<LanguageCode, I18nStrings> = {
       critical: '极高风险',
     },
     resolutionLabel: {
+      auto_allowed: '本对话自动放行',
       jumped: '已跳转',
       tool_finished: '已完成',
       tool_denied_or_failed: '已结束',
@@ -126,9 +161,26 @@ export const STRINGS: Record<LanguageCode, I18nStrings> = {
   en: {
     appTitle: 'Review Popup',
     subtitle: 'Native Approval Notifier & One-Click Round-Trip',
+    tabPermissions: 'Permissions',
     tabPending: 'Waiting',
     tabHistory: 'History',
     tabSettings: 'Settings',
+    permTitle: 'Always Allow in This Chat',
+    permSubtitle: 'Scoped strictly to the selected conversation. Toggle on or off anytime.',
+    permConvLabel: 'Target conversation',
+    permNoConv: 'No active chat detected yet. Enter a conversation ID or open a chat in Antigravity.',
+    permCustomConvPlaceholder: 'Enter conversation ID (e.g. abc123...)',
+    permApplyConv: 'Apply',
+    permActiveBadge: (n) => `${n} enabled`,
+    permClearAll: 'Disable All',
+    permSectionPlugins: 'Installed Plugins (MCP)',
+    permSectionBuiltins: 'Built-in Tool Groups',
+    permSectionOther: 'Other Installed Plugins',
+    permOtherNote: 'These plugins expose no MCP tools that require separate plugin approval.',
+    permSafetyNote: 'Safety lock: critical commands (rm -rf, git push --force), sensitive files (.env / config.json / keys), BypassSandbox=true, and stricter hooks (e.g. agy-github Tier 2/3) always require native confirmation.',
+    permEnabledLabel: 'Allowed',
+    permDisabledLabel: 'Ask Native',
+    overlayOpenPermissions: 'Open plugin permissions page',
     emptyPendingTitle: 'No background conversations waiting',
     emptyPendingDesc: 'When a background chat pauses for Antigravity native approval, a lightweight toast appears here and in your active window with one-click jump & return.',
     emptyHistory: 'No notification history yet.',
@@ -149,6 +201,7 @@ export const STRINGS: Record<LanguageCode, I18nStrings> = {
       critical: 'CRITICAL',
     },
     resolutionLabel: {
+      auto_allowed: 'Auto-allowed',
       jumped: 'Jumped',
       tool_finished: 'Completed',
       tool_denied_or_failed: 'Ended',

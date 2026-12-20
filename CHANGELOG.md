@@ -1,5 +1,17 @@
 # Changelog
 
+## 3.2.0 - 2026-12-20
+- **Fix Instant-Disappear Popup Bugs**:
+  - Raised default `dwellNormalMs` from `2500ms` to `8000ms` (with legacy `schemaVersion: 2` migration) so routine 3–7s sandboxed commands complete silently without flashing and immediately vanishing on `PostToolUse`.
+  - Added bounded `completedToolCalls` tombstone map (`60s` TTL) and `lastStopByConv` tracking in `AlertManager`, checked both before scheduling a dwell timer and right before promoting an alert so fast tools finishing during async OS/title awaits never spawn ghost popups.
+  - Tightened `onPostToolUse` fallback matching so nameless `PostToolUse` events (`!toolCallId`) only clear entries that also lack a `toolCallId`.
+- **New Per-Conversation Plugin Auto-Allow Control Page**:
+  - Added read-only plugin discovery (`src/server/plugins-discovery.mjs`, scans `<geminiDir>/config/plugins/*/plugin.json` + `mcp_config.json`, never touches `config.json`) plus built-in tool groups (`run_command`, file writes/edits, `browser_*`, `run_workflow`).
+  - Added a Codex pure-white **Plugin Permissions** control page (`src/ui/components/PermissionsPanel.tsx`) with per-conversation ON/OFF switches and one-click Disable All, accessible via the overlay `⚙` button, `scripts/open-permissions.cmd`, `npm run open:ui`, or the authenticated `pageUrl` in `runtime.json` while keeping `has_web_ui: false` (never occupies the side status bar).
+  - Hard safety lock: critical commands (`rm -rf`, `git push --force`), sensitive files (`.env`, `config.json`, keys), `BypassSandbox=true`, and stricter plugin hooks (e.g. `agy-github` Tier 2/3) ALWAYS stay native and are never auto-allowed.
+- **Code Cleanliness & Dead-Code Removal**:
+  - Removed legacy v1 endpoints (`POST /api/hook/review`, `GET /sidecar-preload.js`), unused `preloadPath`, dead `ReviewQueue` export alias, duplicate `archiveAlert` history blocks, unused `allowRemember`/`signature` fields in `risk.mjs`, and unused v1 CSS rules.
+
 ## 3.1.0 - 2026-12-20
 - **Default Bottom-Right Popup**: Changed default `overlayPosition` to `bottom-right` (`offsetX: 20, offsetY: 20`), added upward stacking (`.rp-overlay-shell-bottom`), and raised host `z-index` to `2147483100` (above `hagemi-pet-host` while preserving `pointer-events: none` passthrough when idle).
 - **Synchronous Conversation-Start Warmup (`SessionStart`)**: Added `SessionStart` hook triggering `overlay.ensureMounted()` and async `ConversationResolver` title pre-caching while emitting `{}` immediately.

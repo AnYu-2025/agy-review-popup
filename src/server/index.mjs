@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -7,6 +8,7 @@ import { ConversationResolver } from './conversations.mjs';
 import { DesktopNotifier } from './desktop-notifier.mjs';
 import { createReviewServer } from './http-server.mjs';
 import { resolvePluginPaths } from './paths.mjs';
+import { PluginCatalog } from './plugins-discovery.mjs';
 import { AlertManager } from './queue.mjs';
 import { SettingsStore } from './settings.mjs';
 
@@ -19,6 +21,29 @@ function readPluginVersion() {
     return String(manifest.version || '3.0.0');
   } catch {
     return '3.0.0';
+  }
+}
+
+function openBrowserUrl(url) {
+  if (!url) return { ok: false };
+  try {
+    let cmd = '';
+    let args = [];
+    if (process.platform === 'win32') {
+      cmd = 'cmd.exe';
+      args = ['/c', 'start', '', url];
+    } else if (process.platform === 'darwin') {
+      cmd = 'open';
+      args = [url];
+    } else {
+      cmd = 'xdg-open';
+      args = [url];
+    }
+    const child = spawn(cmd, args, { detached: true, stdio: 'ignore', windowsHide: true });
+    child.unref?.();
+    return { ok: true };
+  } catch {
+    return { ok: false };
   }
 }
 
@@ -36,15 +61,22 @@ export async function startSidecar({ env = process.env } = {}) {
   }
 
   const settingsStore = new SettingsStore(paths.settingsFile);
+  const pluginCatalog = new PluginCatalog(paths.pluginsDir);
   const resolver = new ConversationResolver({ env });
   const hookToken = crypto.randomBytes(24).toString('hex');
-  const sidecarUiToken = env.ANTIGRAVITY_SIDECAR_UI_TOKEN || '';
+  const sidecarUiToken = env.ANTIGRAVITY_SIDECAR_UI_TOKEN || crypto.randomBytes(18).toString('hex');
   const listenPort = Number(env.ANTIGRAVITY_SIDECAR_WEB_PORT || env.AGY_REVIEW_POPUP_PORT) || 0;
-  const preloadPath = join(paths.appDataDir, 'lib', 'node_modules', 'sidecar_sdk', 'preload.js');
 
   let httpBundle = null;
   let overlay = null;
   let desktopNotifier = null;
+  let pageUrl = '';
+
+  function broadcastState() {
+    if (!httpBundle) return;
+    httpBundle.broadcastSse();
+    overlay?.broadcast({ type: 'state', payload: httpBundle.buildPayload() });
+  }
 
   function syncDesktopToast() {
     if (!desktopNotifier) return;
@@ -88,16 +120,13 @@ export async function startSidecar({ env = process.env } = {}) {
 
   const queue = new AlertManager({
     getSettings: () => settingsStore.value,
+    getPluginCatalog: () => pluginCatalog.list(),
     resolveTitle: (id) => resolver.resolveTitle(id),
     probeOsForeground: () => desktopNotifier.isAntigravityForeground(),
     historyFile: paths.historyFile,
     onChange: () => {
       syncDesktopToast();
-      if (!httpBundle) return;
-      httpBundle.broadcastSse();
-      if (overlay) {
-        overlay.broadcast({ type: 'state', payload: httpBundle.buildPayload() });
-      }
+      broadcastState();
     },
   });
 
@@ -135,14 +164,13 @@ export async function startSidecar({ env = process.env } = {}) {
         queue.clearReturnTarget();
       } else if (msg.type === 'dismiss') {
         queue.dismiss(String(msg.id || ''));
+      } else if (msg.type === 'open_page') {
+        openBrowserUrl(pageUrl);
       } else if (msg.type === 'settings') {
         const updated = settingsStore.patch(msg.patch || {});
         overlay.setEnabled(updated.floatingOverlay);
         syncDesktopToast();
-        if (httpBundle) {
-          httpBundle.broadcastSse();
-          overlay.broadcast({ type: 'state', payload: httpBundle.buildPayload() });
-        }
+        broadcastState();
       }
     },
   });
@@ -153,8 +181,8 @@ export async function startSidecar({ env = process.env } = {}) {
     uiDistDir: join(PLUGIN_ROOT, 'dist', 'ui'),
     sidecarUiToken,
     hookToken,
-    preloadPath,
     version,
+    getPlugins: (forceRefresh = false) => pluginCatalog.list(forceRefresh),
     getOverlayHealth: () => overlay.health,
     getDesktopHealth: () => desktopNotifier.getHealth(),
     onSettingsChanged: (updated) => {
@@ -166,6 +194,7 @@ export async function startSidecar({ env = process.env } = {}) {
       overlay.ensureMounted();
     },
     onNavigate: (conversationId) => overlay.navigate(conversationId),
+    onOpenPage: () => openBrowserUrl(pageUrl),
   });
 
   await new Promise((resolvePromise, reject) => {
@@ -175,11 +204,12 @@ export async function startSidecar({ env = process.env } = {}) {
 
   const address = httpBundle.server.address();
   const actualPort = typeof address === 'object' && address ? address.port : listenPort;
+  pageUrl = `http://127.0.0.1:${actualPort}/?token=${sidecarUiToken}`;
 
   const runtimeTmp = `${paths.runtimeFile}.${process.pid}.tmp`;
   writeFileSync(
     runtimeTmp,
-    `${JSON.stringify({ port: actualPort, token: hookToken, pid: process.pid, version, updatedAt: Date.now() }, null, 2)}\n`,
+    `${JSON.stringify({ port: actualPort, token: hookToken, pageUrl, pid: process.pid, version, updatedAt: Date.now() }, null, 2)}\n`,
     { mode: 0o600 }
   );
   renameSync(runtimeTmp, paths.runtimeFile);
@@ -219,5 +249,5 @@ export async function startSidecar({ env = process.env } = {}) {
   }, 5000);
   orphanTimer.unref?.();
 
-  return { port: actualPort, hookToken, queue, settingsStore, overlay, desktopNotifier, httpBundle, shutdown };
+  return { port: actualPort, pageUrl, hookToken, queue, settingsStore, overlay, desktopNotifier, httpBundle, shutdown };
 }

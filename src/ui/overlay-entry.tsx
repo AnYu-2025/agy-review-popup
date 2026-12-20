@@ -169,13 +169,24 @@ const OverlayApp: React.FC<{
             <>
               <div className="rp-overlay-bar">
                 <span>🔔 {t.overlayBadge(visibleAlerts.length)}</span>
-                <button
-                  type="button"
-                  className="rp-btn rp-btn-xs rp-overlay-bar-collapse"
-                  onClick={() => setCollapsed(true)}
-                >
-                  {t.collapse}
-                </button>
+                <div className="rp-overlay-bar-actions">
+                  <button
+                    type="button"
+                    className="rp-btn rp-btn-xs rp-overlay-bar-collapse"
+                    title={t.overlayOpenPermissions}
+                    aria-label={t.overlayOpenPermissions}
+                    onClick={() => sendToSidecar({ type: 'open_page' })}
+                  >
+                    ⚙
+                  </button>
+                  <button
+                    type="button"
+                    className="rp-btn rp-btn-xs rp-overlay-bar-collapse"
+                    onClick={() => setCollapsed(true)}
+                  >
+                    {t.collapse}
+                  </button>
+                </div>
               </div>
               {visibleAlerts.map((item) => (
                 <ErrorBoundary key={item.id} language={lang} silentOnError>
