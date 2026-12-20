@@ -5,7 +5,13 @@
   "description": "Cross-conversation real-time permission and tool review popup for Antigravity: review, approve, deny, or hand off pending tool approvals from background conversations right inside your active window.",
   "logo": "assets/logo.svg",
   "author": {
-    "name": "AnYu-2025"
+    "name": "AnYu-2025",
+    "url": "https://github.com/AnYu-2025"
+  },
+  "homepage": "https://github.com/AnYu-2025/agy-review-popup",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/AnYu-2025/agy-review-popup.git"
   },
   "suggestedPrompts": [
     "打开跨对话审阅弹窗面板查看待审阅请求",
